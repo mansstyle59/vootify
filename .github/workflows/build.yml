@@ -1,6 +1,6 @@
 name: Compiler O Music (Android, iPhone, Mac, Windows)
 on:
-  push: { branches: [Root, "ci/**"] }
+  push: { branches: [Root, "ci/o-music"] }
   workflow_dispatch:
 permissions: { contents: write }
 env:

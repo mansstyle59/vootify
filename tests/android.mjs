@@ -1,0 +1,24 @@
+// Essai sur Android (émulateur branché) : la musique continue appli en arrière-plan et écran éteint, et enchaîne les titres.
+import { execSync } from "node:child_process";
+const sh = (c) => execSync(c, { encoding: "utf8", maxBuffer: 1 << 26 }), wait = (s) => new Promise((r) => setTimeout(r, s * 1000)), PKG = "app.omusic.mobile";
+let bad = 0; const ok = (c, n) => { console.log((c ? "  ok   " : "ECHEC  ") + n); if (!c) bad++; };
+sh("adb reverse tcp:8123 tcp:8123"); sh(`adb shell am start -n ${PKG}/.MainActivity`); await wait(12);
+const sock = /@(webview_devtools_remote_\d+)/.exec(sh("adb shell cat /proc/net/unix"))[1]; sh(`adb forward tcp:9222 localabstract:${sock}`);
+const page = (await (await fetch("http://localhost:9222/json")).json()).find((p) => p.type === "page"), ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
+let n = 0; const js = (expression) => new Promise((r) => { const id = ++n; ws.addEventListener("message", function f(e) { const m = JSON.parse(e.data); if (m.id === id) { ws.removeEventListener("message", f); r(m.result.exceptionDetails ? "ERREUR " + JSON.stringify(m.result.exceptionDetails).slice(0, 400) : m.result.result.value); } }); ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, userGesture: true, returnByValue: true } })); });
+const click = (s) => js(`document.querySelector(${JSON.stringify(s)}).click()`), title = () => js("document.querySelector('.bar .p-title').textContent"), at = () => js("document.querySelector('.bar .t0').textContent+' '+document.body.className");
+const session = () => { const d = sh("adb shell dumpsys media_session"), i = d.indexOf(PKG); return i < 0 ? "absente" : (d.slice(i, i + 3500).match(/state=PlaybackState[^\n]*|metadata:[^\n]*/g) || []).join(" | "); };
+console.log("page", page.url, "plugins", await js("Object.keys(Capacitor.Plugins).join()"));
+await js("location.hash='#/sources'"); await wait(1); await js("document.querySelector('#url').value='http://localhost:8123/demo/manifest.json'"); await click("#install .btn"); await wait(4);
+ok(await js("document.querySelectorAll('.card').length") > 5, "add-on installé");
+await click(".card.playlist"); await wait(2); await click("[data-do=playSheet]"); await wait(8);
+ok((await at()).includes("is-playing"), `lecture : ${await title()} ${await at()}`); ok(/state=(PLAYING|3)/.test(session()), "commandes système : " + session());
+ok(!/ServiceRecord/.test("") && sh(`adb shell dumpsys activity services ${PKG}`).includes("isForeground=true"), "service de lecture au premier plan");
+sh("adb shell input keyevent KEYCODE_HOME"); await wait(20); const a = await at(); await wait(10); const b = await at(); ok(a !== b && b.includes("is-playing"), `appli quittée : ${a} puis ${b}`);
+sh("adb shell input keyevent KEYCODE_SLEEP"); await wait(2);
+sh("adb shell cmd media_session dispatch next"); await wait(8); const t2 = await title(); ok(t2 === "Home", `écran éteint, touche « suivant » : ${t2}`);
+sh("adb shell cmd media_session dispatch pause"); await wait(2); ok(!(await at()).includes("is-playing"), "touche pause"); sh("adb shell cmd media_session dispatch play"); await wait(3); ok((await at()).includes("is-playing"), "touche lecture");
+await wait(95); const t3 = await title(); ok(t3 === "Hidden Tears" && (await at()).includes("is-playing"), `écran éteint, fin du titre : passage à ${t3} ${await at()}`);
+sh("adb shell input keyevent KEYCODE_WAKEUP"); sh("adb shell wm dismiss-keyguard"); sh(`adb shell am start -n ${PKG}/.MainActivity`); await wait(3); await js("location.hash='#/recherche'"); await wait(1); sh("adb shell input keyevent KEYCODE_BACK"); await wait(1); ok(!(await js("location.hash")).includes("recherche"), "bouton retour");
+console.log("marges", await js("getComputedStyle(document.body).padding"), await js("innerWidth+'x'+innerHeight"));
+ws.close(); console.log(bad ? `${bad} échec(s)` : "tout est bon"); process.exit(bad ? 1 : 0);
