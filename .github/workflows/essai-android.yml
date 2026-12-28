@@ -19,4 +19,4 @@ jobs:
           target: google_apis
           arch: x86_64
           script: |
-            (node tests/serveur.mjs >/tmp/serveur.log 2>&1 &) ; sleep 2; adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk && timeout 420 node tests/android.mjs; r=$?; pkill -f tests/serveur.mjs; exit $r
+            (node tests/serveur.mjs >/tmp/serveur.log 2>&1 &) ; sleep 2; adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk && timeout 420 node tests/android.mjs; r=$?; pkill -f "[t]ests/serveur.mjs"; exit $r
