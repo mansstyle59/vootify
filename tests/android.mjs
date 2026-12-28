@@ -20,5 +20,7 @@ sh("adb shell cmd media_session dispatch next"); await wait(8); const t2 = await
 sh("adb shell cmd media_session dispatch pause"); await wait(2); ok(!(await at()).includes("is-playing"), "touche pause"); sh("adb shell cmd media_session dispatch play"); await wait(3); ok((await at()).includes("is-playing"), "touche lecture");
 await wait(95); const t3 = await title(); ok(t3 === "Hidden Tears" && (await at()).includes("is-playing"), `écran éteint, fin du titre : passage à ${t3} ${await at()}`);
 sh("adb shell input keyevent KEYCODE_WAKEUP"); sh("adb shell wm dismiss-keyguard"); sh(`adb shell am start -n ${PKG}/.MainActivity`); await wait(3); await js("location.hash='#/recherche'"); await wait(1); sh("adb shell input keyevent KEYCODE_BACK"); await wait(1); ok(!(await js("location.hash")).includes("recherche"), "bouton retour");
+await js(`localStorage['om.spotify.wait']=JSON.stringify({verifier:'v',state:'ETAT',redirect:'x',at:Date.now()})`);
+sh(`adb shell "am start -a android.intent.action.VIEW -d 'omusic-connexion://spotify?error=access_denied&state=ETAT'"`); await wait(3); ok(String(await js("(document.querySelector('#sp-msg')||{}).textContent")).includes("refusé"), "retour de la connexion Spotify dans l'appli");
 console.log("marges", await js("getComputedStyle(document.body).padding"), await js("innerWidth+'x'+innerHeight"));
 ws.close(); console.log(bad ? `${bad} échec(s)` : "tout est bon"); process.exit(bad ? 1 : 0);
