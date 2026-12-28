@@ -3,6 +3,7 @@ import { LS, $, $$, enc, esc, norm, fmtTime, fmtLong, toast } from "./core.js";
 import * as A from "./addons.js";
 import * as P from "./player.js";
 import * as L from "./library.js";
+import * as C from "./accounts.js";
 import { icon } from "./icons.js";
 import { initMedia } from "./media.js";
 
@@ -47,6 +48,7 @@ function home() {
   main.innerHTML = `<div class="page"><header class="hello"><img src="icons/logo.svg" alt="" width="36" height="36"><h1>${h >= 5 && h < 18 ? "Bonjour" : "Bonsoir"}</h1></header>
     ${resume ? `<button class="resume" data-do="toggle">${cover(t)}<span class="resume-x"><small>Reprendre</small><strong>${esc(t.title)}</strong><span>${esc(t.artist)}</span></span><span class="resume-p">${icon("play", "fill")}</span></button>` : ""}
     ${rec.length ? `<h2 class="sr">Écoutés récemment</h2><div class="quick">${rec.map((m) => `<a href="${esc(href(m))}">${cover(m, m.kind === "artist" ? "round" : "")}<span>${esc(m.name)}</span></a>`).join("")}</div>` : ""}
+    ${C.cards().length ? section("Importé de Spotify", rail(C.cards().slice(0, 24)), `<a class="more" href="#/favoris">Tout voir</a>`) : ""}
     ${sources.map((r, i) => `<div id="r${i}">${section(r.cat.name, skeleton)}</div>`).join("") || `<p class="note">Tes add-ons n'ont pas de catalogue. Passe par la recherche pour trouver un titre.</p>`}</div>`;
   let failed = 0;
   return Promise.all(sources.map(async (r, i) => {
@@ -89,7 +91,7 @@ async function detail(type, id) {
   const sameArtist = m.kind === "album" && m.tracks.every((t) => t.artist === m.artist);
   main.innerHTML = `<div class="page">${backBtn}<header class="head">${cover(m, "big " + (m.kind === "artist" ? "round" : ""))}
     <div class="head-x"><p class="kicker">${A.KIND[m.kind]}</p><h1>${esc(m.name)}</h1>
-      ${m.artist && m.kind !== "artist" ? `<p class="by">${artistLink ? `<a href="${esc(href(artistLink))}">${esc(m.artist)}</a>` : esc(m.artist)}</p>` : ""}${facts ? `<p class="facts">${esc(facts)}</p>` : ""}
+      ${m.artist && m.kind !== "artist" ? `<p class="by">${artistLink ? `<a href="${esc(href(artistLink))}">${esc(m.artist)}</a>` : esc(m.artist)}</p>` : ""}${facts ? `<p class="facts">${esc(facts)}</p>` : ""}${m.link ? spotifyLink(m.link, "Importé de Spotify, voir l'original") : ""}
       <div class="btns">${m.tracks.length ? `<button class="btn" data-do="playSheet">${icon("play", "fill")}Écouter</button><button class="btn ghost" data-do="mixSheet">${icon("shuffle")}Aléatoire</button>` : ""}
         <button class="icon-btn ring" data-do="saveSheet" aria-pressed="${L.isSaved(m)}" aria-label="Ajouter aux favoris">${icon("heart")}</button></div></div></header>
     ${m.tracks.length ? (m.kind === "artist" ? "<h2 class=\"sub\">Titres</h2>" : "") + rows(m.tracks, { numbers: m.kind === "album", artist: !sameArtist }) : other.length ? "" : `<p class="note">Aucun titre dans cette fiche.</p>`}
@@ -138,9 +140,10 @@ function showResults() {
 
 function favorites() {
   const t = L.likedTracks(), m = L.likedItems(), r = L.recentTracks();
-  main.innerHTML = `<div class="page"><h1 class="title">Favoris</h1>${m.length ? section("Albums, artistes et playlists", rail(m)) : ""}
+  const s = C.cards();
+  main.innerHTML = `<div class="page"><h1 class="title">Favoris</h1>${s.length ? section("Importé de Spotify", `<div class="grid">${s.map(card).join("")}</div>`) : ""}${m.length ? section("Albums, artistes et playlists", rail(m)) : ""}
     ${t.length ? `<section class="row"><header class="row-h"><h2>Titres aimés</h2><button class="more" data-do="playLikes">Tout écouter</button></header>${rows(t)}</section>` : ""}
-    ${!m.length && !t.length ? `<p class="note">Touche le cœur sur un titre ou un album pour le retrouver ici.</p>` : ""}
+    ${!m.length && !t.length && !s.length ? `<p class="note">Touche le cœur sur un titre ou un album pour le retrouver ici.</p>` : ""}
     ${r.length ? section("Derniers titres écoutés", rows(r.slice(0, 20))) : ""}</div>`; mark();
 }
 
@@ -151,8 +154,52 @@ function sourcesPage() {
     <p class="msg" id="msg" role="alert" hidden></p>
     ${list.length ? `<h2 class="sub">Add-ons installés</h2><ul class="addons">${list.map((a, i) => `<li>${cover({ name: a.manifest.name, cover: a.manifest.logo }, "sm")}<div class="addon-x"><strong>${esc(a.manifest.name)}</strong><span>${esc(a.manifest.description || new URL(a.url).host)}</span></div>
       ${i ? `<button class="icon-btn" data-do="addonUp" data-url="${esc(a.url)}" aria-label="Rendre ${esc(a.manifest.name)} plus prioritaire">${icon("up")}</button>` : ""}<button class="icon-btn" data-do="addonMenu" data-url="${esc(a.url)}" aria-label="Retirer ${esc(a.manifest.name)}">${icon("trash")}</button></li>`).join("")}</ul>${list.length > 1 ? `<p class="note">Le premier de la liste est essayé en priorité.</p>` : ""}` : `<div class="btns">${demoBtn}</div>`}
-    <p class="legal">O Music est un lecteur : il n'héberge aucune musique et n'en fournit pas. Tu choisis tes add-ons, et tu vérifies que tu as le droit d'écouter ce qu'ils proposent.</p><p class="legal">Version ${esc((window.OM_VERSION || {}).name || "")}</p></div>`;
+    ${accountsPart()}
+    <p class="legal">O Music est un lecteur : il n'héberge aucune musique et n'en fournit pas. Tu choisis tes add-ons, et tu vérifies que tu as le droit d'écouter ce qu'ils proposent.</p><p class="legal"><a class="link" href="#/confidentialite">Confidentialité</a></p><p class="legal">Version ${esc((window.OM_VERSION || {}).name || "")}</p></div>`;
   $("#install").onsubmit = (e) => { e.preventDefault(); install($("#url").value, e.target.querySelector("button")); };
+  const sp = $("#sp-id"); if (sp) sp.onsubmit = (e) => { e.preventDefault(); try { C.setClientId($("#sp-client").value); } catch (x) { return accountMsg(x.message); } connect(); };
+}
+
+// ---- comptes de musique
+const spotifyLogo = `<img class="sp-logo" src="icons/spotify.svg" alt="" width="20" height="20">`;
+const spotifyLink = (url, label) => `<p class="facts"><a class="sp" href="${esc(url)}" target="_blank" rel="noopener">${spotifyLogo}<span>${label}</span></a></p>`;
+let accountNote = null; // dernier message : { text, busy }
+function accountsPart() {
+  const d = C.account(), on = C.connected(), busy = C.syncing(), n = (k) => d.lists.filter((l) => l.kind === k).length;
+  const say = accountNote ? `<p class="msg ${accountNote.busy ? "info" : ""}" id="sp-msg" role="status">${esc(accountNote.text)}</p>` : `<p class="msg" id="sp-msg" role="status" hidden></p>`;
+  const plural = (k, w) => `${k} ${w}${k > 1 ? "s" : ""}`;
+  const state = d ? `${plural(n("playlist"), "playlist")} et ${plural(n("album"), "album")}, le ${new Date(d.at).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}` : on ? "Connecté, rien d'importé pour l'instant" : "Tes playlists, tes titres likés et tes albums";
+  const setup = `<details class="setup"${C.clientId() ? "" : " open"}><summary>${C.clientId() ? "Changer l'identifiant Spotify" : "Réglage à faire une seule fois"}</summary><ol>
+      <li>Avec un compte Spotify Premium, ouvre <a class="link" href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">le tableau de bord Spotify</a> et crée une application (coche « Web API »).</li>
+      <li>Dans « Redirect URIs », ajoute ces trois adresses :${Object.values(C.REDIRECTS).map((u) => `<span class="copy"><code>${esc(u)}</code><button class="link" type="button" data-do="copy" data-t="${esc(u)}">Copier</button></span>`).join("")}</li>
+      <li>Copie le « Client ID » et colle-le ici.</li></ol>
+      <form class="install" id="sp-id"><label class="sr" for="sp-client">Client ID Spotify</label><input id="sp-client" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Client ID" value="${esc(C.clientId())}"><button class="btn" type="submit">Connecter</button></form></details>`;
+  return `<h2 class="sub">Mes comptes</h2><div class="account">${spotifyLogo}<div class="addon-x"><strong>Spotify${d ? ` (${esc(d.name)})` : ""}</strong><span>${state}</span></div></div>${say}
+    ${on || d ? `<div class="btns">${on ? `<button class="btn" data-do="spSync"${busy ? " disabled" : ""}>${icon("refresh")}${d ? "Mettre à jour" : "Importer"}</button>` : `<button class="btn" data-do="spLogin">Me reconnecter</button>`}<button class="btn ghost" data-do="spOut">Déconnecter</button></div>
+      <p class="note">Les titres importés se lisent avec tes add-ons, quand ils les ont.${d && d.followed ? ` Spotify n'autorise que l'import des playlists que tu as créées : ${plural(d.followed, "playlist")} d'autres personnes ${d.followed > 1 ? "restent" : "reste"} de côté.` : ""}</p>`
+      : C.clientId() ? `<div class="btns"><button class="btn" data-do="spLogin">Connecter Spotify</button></div>${C.needsId ? setup : ""}` : setup}
+    <p class="note">Deezer, Tidal, Amazon Music et Apple Music n'autorisent pas aujourd'hui cet import dans une appli comme O Music.</p>`;
+}
+function accountMsg(text, busy = false) { accountNote = text ? { text, busy } : null; const m = $("#sp-msg"); if (m) { m.textContent = text; m.hidden = !text; m.classList.toggle("info", busy); } }
+const onSources = () => location.hash === "#/sources";
+async function connect() {
+  try { accountMsg("Termine la connexion sur la page de Spotify…", true); if ((await C.login()) !== null) await importAll(); }
+  catch (e) { accountMsg(e.message); }
+}
+async function importAll() {
+  try {
+    const job = C.sync((t) => accountMsg(t, true)); if (onSources()) sourcesPage();
+    const d = await job; accountNote = null; const n = d.lists.reduce((s, l) => s + l.tracks.length, 0);
+    toast(n ? `${n} titres importés de Spotify.` : "Aucun titre à importer dans ce compte.");
+  } catch (e) { accountMsg(e.message); }
+  if (onSources() || ["", "#/", "#/favoris"].includes(location.hash)) route();
+}
+function privacyPage() {
+  main.innerHTML = `<div class="page narrow">${backBtn}<h1 class="title">Confidentialité</h1><div class="prose">
+    <p>O Music n'a pas de serveur et ne collecte rien. Tes add-ons, tes favoris, ton historique et ta file d'attente restent sur cet appareil.</p>
+    <h2 class="sub">Tes add-ons</h2><p>Quand tu cherches ou écoutes un titre, l'appli interroge directement les add-ons que tu as installés. Ils voient ta demande, comme n'importe quel site.</p>
+    <h2 class="sub">Ton compte Spotify</h2><p>Si tu le connectes, tu saisis ton mot de passe chez Spotify, jamais dans O Music. L'appli lit seulement ton nom, tes playlists, tes titres likés et tes albums, pour les copier ici. Pour lire un titre importé, elle le cherche dans tes add-ons, par son nom et son artiste.</p>
+    <p>« Déconnecter », dans Sources, efface aussitôt la connexion et tout ce qui venait de Spotify sur cet appareil. Tu peux aussi retirer l'accès depuis <a class="link" href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener">ton compte Spotify</a>.</p></div></div>`;
 }
 async function install(url, btn) {
   const msg = $("#msg"), label = btn && btn.textContent;
@@ -173,7 +220,7 @@ async function route() {
   const nav = { "": "home", recherche: "search", favoris: "heart", sources: "sources" }[p[0]];
   $$(".nav-link").forEach((a) => { if (a.dataset.nav === nav) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   const me = view, y = same ? main.scrollTop : scrolls.get(h) || 0; main.scrollTop = 0;
-  const job = p[0] === "fiche" ? detail(p[1], p[2]) : p[0] === "catalogue" ? catalogPage(Number(p[1]), p[2], p[3]) : p[0] === "recherche" ? searchPage() : p[0] === "favoris" ? favorites() : p[0] === "sources" ? sourcesPage() : home();
+  const job = p[0] === "fiche" ? detail(p[1], p[2]) : p[0] === "catalogue" ? catalogPage(Number(p[1]), p[2], p[3]) : p[0] === "recherche" ? searchPage() : p[0] === "favoris" ? favorites() : p[0] === "sources" ? sourcesPage() : p[0] === "confidentialite" ? privacyPage() : home();
   main.scrollTop = y; await job; if (me === view && y && main.scrollTop < y) main.scrollTop = y;
 }
 window.addEventListener("hashchange", route);
@@ -246,7 +293,7 @@ wide.addEventListener("change", () => { nowEl.classList.remove("show-q"); nowEl.
 let menuTrack = null;
 function openMenu(t, inQueue) {
   menuTrack = t; const item = (act, ic, label) => `<button class="menu-i" data-do="${act}">${icon(ic)}${label}</button>`;
-  menu.innerHTML = `<header>${cover(t, "sm")}<div><strong>${esc(t.title)}</strong><span>${esc(t.artist)}</span></div></header>${inQueue ? "" : item("mNext", "after", "Écouter juste après") + item("mLast", "add", "Ajouter à la file d'attente")}${item("mLike", "heart", L.isLiked(t) ? "Retirer des favoris" : "Ajouter aux favoris")}${t.ctx ? item("mCtx", "disc", { album: "Voir l'album", playlist: "Voir la playlist", artist: "Voir l'artiste" }[t.ctx.kind] || "Voir la fiche") : ""}${item("mClose", "x", "Fermer")}`;
+  menu.innerHTML = `<header>${cover(t, "sm")}<div><strong>${esc(t.title)}</strong><span>${esc(t.artist)}</span></div></header>${inQueue ? "" : item("mNext", "after", "Écouter juste après") + item("mLast", "add", "Ajouter à la file d'attente")}${item("mLike", "heart", L.isLiked(t) ? "Retirer des favoris" : "Ajouter aux favoris")}${t.ctx ? item("mCtx", "disc", { album: "Voir l'album", playlist: "Voir la playlist", artist: "Voir l'artiste" }[t.ctx.kind] || "Voir la fiche") : ""}${t.type === "import" && t.link ? `<a class="menu-i" href="${esc(t.link)}" target="_blank" rel="noopener">${icon("out")}Voir sur Spotify</a>` : ""}${item("mClose", "x", "Fermer")}`;
   menu.showModal();
 }
 menu.addEventListener("click", (e) => { if (e.target === menu) menu.close(); });
@@ -272,6 +319,10 @@ const DO = {
   again: (b) => { q = b.dataset.q; $("#q").value = q; runSearch(); },
   demo: (b) => install(DEMO, b), addonUp: (b) => { A.moveUp(b.dataset.url); sourcesPage(); },
   addonMenu: (b) => { const a = A.addons().find((x) => x.url === b.dataset.url); menu.innerHTML = `<header><div><strong>Retirer « ${esc(a.manifest.name)} » ?</strong><span>Tes favoris restent, mais ses titres ne se liront plus.</span></div></header><button class="menu-i danger" data-do="addonOut" data-url="${esc(a.url)}">${icon("trash")}Retirer</button><button class="menu-i" data-do="mClose">${icon("x")}Annuler</button>`; menu.showModal(); },
+  copy: (b) => { navigator.clipboard.writeText(b.dataset.t).then(() => toast("Adresse copiée."), () => toast("Copie impossible, sélectionne l'adresse à la main.")); },
+  spLogin: connect, spSync: importAll,
+  spOut: () => { menu.innerHTML = `<header><div><strong>Déconnecter Spotify ?</strong><span>Les playlists, titres et albums importés seront effacés de cet appareil. Rien ne change dans ton compte Spotify.</span></div></header><button class="menu-i danger" data-do="spOutYes">${icon("trash")}Déconnecter et effacer</button><button class="menu-i" data-do="mClose">${icon("x")}Annuler</button>`; menu.showModal(); },
+  spOutYes: async () => { menu.close(); if (S.queue.some((t) => t.type === "import")) P.clear(); await C.logout().catch(() => {}); accountNote = null; toast("Spotify est déconnecté et effacé."); sourcesPage(); },
   addonOut: (b) => { A.remove(b.dataset.url); menu.close(); sourcesPage(); },
 };
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-do]"); if (b && DO[b.dataset.do]) DO[b.dataset.do](b); });
@@ -283,7 +334,8 @@ document.addEventListener("keydown", (e) => {
 // ------------------------------------------------------------------ démarrage
 buildPlayer();
 P.bus.addEventListener("track", drawTrack); P.bus.addEventListener("state", drawState); P.bus.addEventListener("queue", () => { if (P.current()) drawQueue(); }); P.bus.addEventListener("time", drawTime); P.bus.addEventListener("volume", drawVolume);
-initMedia(); drawState(); drawVolume(); P.restore(); route();
+initMedia(); drawState(); drawVolume(); P.restore();
+C.ready.then(() => { C.onReturn((s) => { location.hash = "#/sources"; accountMsg("Connexion à Spotify…", true); C.finish(s).then(importAll, (e) => { accountMsg(e.message); if (onSources()) sourcesPage(); }); }); route(); });
 // Android : le bouton retour revient en arrière, et depuis l'accueil il réduit l'appli sans couper la musique
 const App = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
 if (App && App.addListener && window.Capacitor.getPlatform() === "android") App.addListener("backButton", () => { if (menu.open) menu.close(); else if (opened()) closeNow(); else if (!["", "#/"].includes(location.hash)) history.back(); else App.minimizeApp(); });
