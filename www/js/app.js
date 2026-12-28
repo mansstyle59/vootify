@@ -1,0 +1,289 @@
+// Écrans, navigation et actions.
+import { LS, $, $$, enc, esc, norm, fmtTime, fmtLong, toast } from "./core.js";
+import * as A from "./addons.js";
+import * as P from "./player.js";
+import * as L from "./library.js";
+import { icon } from "./icons.js";
+import { initMedia } from "./media.js";
+
+const main = $("#main"), nowEl = $("#now"), bar = $("#bar"), menu = $("#menu");
+const wide = window.matchMedia("(min-width: 960px)");
+const DEMO = /^https?:$/.test(location.protocol) && !window.Capacitor ? new URL("demo/manifest.json", document.baseURI).href : "https://mansstyle59.github.io/vootify/demo/manifest.json";
+const { S } = P;
+
+// ------------------------------------------------------------------ briques
+const cover = (o, cls = "") => { const n = o.name || o.title || ""; return `<span class="cover ${cls}"><b aria-hidden="true">${esc([...n.trim()][0] || "O").toUpperCase()}</b>${o.cover ? `<img src="${esc(o.cover)}" alt="" loading="lazy" decoding="async">` : ""}</span>`; };
+// Pochette introuvable : l'initiale prend sa place
+document.addEventListener("error", (e) => { if (e.target.tagName === "IMG" && e.target.closest(".cover")) e.target.remove(); }, true);
+const href = (m) => `#/fiche/${enc(m.type)}/${enc(m.id)}`;
+const lists = new Map(); let listN = 0; // titres affichés : une clé par liste, relue au clic
+const keep = (tracks) => { const k = "l" + ++listN; lists.set(k, tracks); return k; };
+const cards = new Map();
+const card = (m) => { cards.set(A.tkey(m), m); return `<a class="card ${m.kind}" href="${esc(href(m))}">${cover(m, m.kind === "artist" ? "round" : "")}<span class="card-t">${esc(m.name)}</span><span class="card-s">${esc(m.kind === "artist" ? "Artiste" : [m.artist || A.KIND[m.kind], m.year].filter(Boolean).join(" · "))}</span></a>`; };
+function rows(tracks, { numbers = false, artist = true } = {}) {
+  const k = keep(tracks);
+  return `<ol class="tracks" data-list="${k}">${tracks.map((t, i) => `<li class="track" data-key="${esc(A.tkey(t))}">
+    <button class="track-main" data-do="playAt" data-i="${i}">${numbers ? `<span class="track-n"><i>${t.n || i + 1}</i>${icon("play")}</span>` : cover(t, "sm")}
+      <span class="track-x"><span class="track-t">${esc(t.title)}</span>${artist && t.artist ? `<span class="track-s">${esc(t.artist)}</span>` : ""}</span></button>
+    <span class="track-d">${t.duration ? fmtTime(t.duration) : ""}</span>
+    <button class="icon-btn" data-do="trackMenu" data-i="${i}" aria-label="Options pour ${esc(t.title)}">${icon("more")}</button></li>`).join("")}</ol>`;
+}
+const section = (title, body, more = "") => `<section class="row"><header class="row-h"><h2>${esc(title)}</h2>${more}</header>${body}</section>`;
+const rail = (items) => `<div class="rail">${items.map(card).join("")}</div>`;
+const railOf = (items) => { const t = items.filter((m) => m.kind === "track"), o = items.filter((m) => m.kind !== "track"); return (o.length ? rail(o) : "") + (t.length ? `<div class="shelf">${rows(t.map(A.asTrack))}</div>` : ""); };
+const skeleton = `<div class="rail" aria-hidden="true">${'<span class="card ghost"><span class="cover"></span><span class="card-t"></span></span>'.repeat(6)}</div>`;
+const empty = (title, text, actions = "") => `<div class="empty"><img src="icons/logo.svg" alt="" width="88" height="88"><h1>${title}</h1><p>${text}</p>${actions}</div>`;
+const demoBtn = `<button class="btn ghost" data-do="demo">Essayer avec la musique de démonstration</button>`;
+
+// ------------------------------------------------------------------ écrans
+let view = 0; // chaque écran vérifie qu'il est toujours affiché avant d'écrire
+function home() {
+  const me = view, sources = A.homeRows();
+  if (!A.addons().length) {
+    main.innerHTML = `<div class="page">${empty("Bienvenue dans O Music", "Ajoute l'adresse d'un add-on de musique pour remplir ton accueil. Tous les add-ons compatibles Stremio fonctionnent ici.", `<div class="btns"><a class="btn" href="#/sources">Ajouter un add-on</a>${demoBtn}</div>`)}</div>`;
+    return;
+  }
+  const h = new Date().getHours(), rec = L.recents().slice(0, 6), t = P.current(), resume = t && !P.playing() && !S.loading;
+  main.innerHTML = `<div class="page"><header class="hello"><img src="icons/logo.svg" alt="" width="36" height="36"><h1>${h >= 5 && h < 18 ? "Bonjour" : "Bonsoir"}</h1></header>
+    ${resume ? `<button class="resume" data-do="toggle">${cover(t)}<span class="resume-x"><small>Reprendre</small><strong>${esc(t.title)}</strong><span>${esc(t.artist)}</span></span><span class="resume-p">${icon("play", "fill")}</span></button>` : ""}
+    ${rec.length ? `<h2 class="sr">Écoutés récemment</h2><div class="quick">${rec.map((m) => `<a href="${esc(href(m))}">${cover(m, m.kind === "artist" ? "round" : "")}<span>${esc(m.name)}</span></a>`).join("")}</div>` : ""}
+    ${sources.map((r, i) => `<div id="r${i}">${section(r.cat.name, skeleton)}</div>`).join("") || `<p class="note">Tes add-ons n'ont pas de catalogue. Passe par la recherche pour trouver un titre.</p>`}</div>`;
+  let failed = 0;
+  return Promise.all(sources.map(async (r, i) => {
+    let html = "";
+    try { const items = await A.catalog(r.addon, r.cat); if (items.length) html = section(r.cat.name, railOf(items.slice(0, 24)), items.length > 6 || A.canPage(r.cat) ? `<a class="more" href="#/catalogue/${A.addons().indexOf(r.addon)}/${enc(r.cat.type)}/${enc(r.cat.id)}">Tout voir</a>` : ""); }
+    catch { failed++; html = section(r.cat.name, `<p class="note">« ${esc(r.addon.manifest.name)} » ne répond pas. <button class="link" data-do="reload">Réessayer</button></p>`); }
+    if (me === view) { const box = $("#r" + i); if (box) box.innerHTML = html; mark(); }
+  }));
+}
+
+async function catalogPage(ai, type, id) {
+  const me = view, a = A.addons()[ai], c = a && a.manifest.catalogs.find((x) => x.type === type && x.id === id);
+  if (!c) { location.hash = "#/"; return; }
+  main.innerHTML = `<div class="page">${backBtn}<h1 class="title">${esc(c.name)}</h1><div id="grid">${skeleton}</div></div>`;
+  const all = [], seen = new Set();
+  const more = async () => {
+    try {
+      const items = (await A.catalog(a, c, all.length ? { skip: all.length } : {})).filter((m) => !seen.has(m.id) && seen.add(m.id));
+      if (me !== view) return; all.push(...items);
+      const t = all.filter((m) => m.kind === "track"), o = all.filter((m) => m.kind !== "track");
+      $("#grid").innerHTML = (o.length ? `<div class="grid">${o.map(card).join("")}</div>` : "") + (t.length ? rows(t.map(A.asTrack)) : "") + (!all.length ? `<p class="note">Ce catalogue est vide.</p>` : A.canPage(c) && items.length >= 20 ? `<button class="btn ghost" id="more">Afficher la suite</button>` : "");
+      const b = $("#more"); if (b) b.onclick = () => { b.disabled = true; more(); }; mark();
+    } catch { if (me === view) $("#grid").innerHTML = `<p class="note">L'add-on ne répond pas. <button class="link" data-do="reload">Réessayer</button></p>`; }
+  };
+  return more();
+}
+
+const backBtn = `<button class="icon-btn back" data-do="back" aria-label="Retour">${icon("back")}</button>`;
+let sheet = null; // fiche affichée
+async function detail(type, id) {
+  const me = view;
+  const c = cards.get(type + "|" + id);
+  main.innerHTML = `<div class="page">${backBtn}<header class="head">${cover(c || { name: "" }, "big " + (A.kindOf(type) === "artist" ? "round" : ""))}<div class="head-x"><p class="kicker">${A.KIND[A.kindOf(type)]}</p><h1>${c ? esc(c.name) : "Chargement…"}</h1></div></header></div>`;
+  let m; try { m = await A.meta(type, id); } catch (e) {
+    if (me === view) main.innerHTML = `<div class="page">${backBtn}${empty("Fiche indisponible", esc(e.message), `<button class="btn" data-do="reload">Réessayer</button>`)}</div>`; return;
+  }
+  if (me !== view) return; sheet = m;
+  const total = m.tracks.reduce((s, t) => s + (t.duration || 0), 0), artistLink = m.links.find((l) => l.kind === "artist"), other = m.links.filter((l) => l.kind !== "artist");
+  const facts = [m.kind === "artist" ? "" : m.year, m.kind !== "artist" && m.tracks.length ? `${m.tracks.length} titre${m.tracks.length > 1 ? "s" : ""}` : "", m.kind !== "artist" && total ? fmtLong(total) : ""].filter(Boolean).join(" · ");
+  const sameArtist = m.kind === "album" && m.tracks.every((t) => t.artist === m.artist);
+  main.innerHTML = `<div class="page">${backBtn}<header class="head">${cover(m, "big " + (m.kind === "artist" ? "round" : ""))}
+    <div class="head-x"><p class="kicker">${A.KIND[m.kind]}</p><h1>${esc(m.name)}</h1>
+      ${m.artist && m.kind !== "artist" ? `<p class="by">${artistLink ? `<a href="${esc(href(artistLink))}">${esc(m.artist)}</a>` : esc(m.artist)}</p>` : ""}${facts ? `<p class="facts">${esc(facts)}</p>` : ""}
+      <div class="btns">${m.tracks.length ? `<button class="btn" data-do="playSheet">${icon("play", "fill")}Écouter</button><button class="btn ghost" data-do="mixSheet">${icon("shuffle")}Aléatoire</button>` : ""}
+        <button class="icon-btn ring" data-do="saveSheet" aria-pressed="${L.isSaved(m)}" aria-label="Ajouter aux favoris">${icon("heart")}</button></div></div></header>
+    ${m.tracks.length ? (m.kind === "artist" ? "<h2 class=\"sub\">Titres</h2>" : "") + rows(m.tracks, { numbers: m.kind === "album", artist: !sameArtist }) : other.length ? "" : `<p class="note">Aucun titre dans cette fiche.</p>`}
+    <div id="links"></div>${m.description ? `<p class="desc">${esc(m.description)}</p>` : ""}</div>`;
+  mark();
+  if (other.length) {
+    const items = await Promise.all(other.slice(0, 24).map((l) => A.meta(l.type, l.id).catch(() => ({ ...l, artist: "", cover: null, year: "" }))));
+    if (me === view) $("#links").innerHTML = section(m.kind === "artist" ? "Albums et playlists" : "À écouter aussi", rail(items));
+  }
+}
+
+// ---- recherche
+let q = "", tab = "all", found = null, qTimer, qTurn = 0;
+const TABS = [["all", "Tout"], ["track", "Titres"], ["artist", "Artistes"], ["album", "Albums"], ["playlist", "Playlists"]];
+function searchPage() {
+  main.innerHTML = `<div class="page"><h1 class="title">Recherche</h1><form class="search" role="search">${icon("search")}<input id="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Artiste, album ou titre" aria-label="Artiste, album ou titre" value="${esc(q)}"></form>
+    <div class="chips" role="group" aria-label="Filtrer">${TABS.map(([k, n]) => `<button class="chip" data-do="tab" data-k="${k}" aria-pressed="${tab === k}">${n}</button>`).join("")}</div><div id="res" aria-live="polite"></div></div>`;
+  const input = $("#q");
+  input.oninput = () => { q = input.value.trim(); clearTimeout(qTimer); qTimer = setTimeout(runSearch, 350); };
+  $(".search").onsubmit = (e) => { e.preventDefault(); clearTimeout(qTimer); input.blur(); runSearch(); };
+  if (wide.matches) input.focus({ preventScroll: true });
+  if (q && found) showResults(); else runSearch();
+}
+async function runSearch() {
+  const box = $("#res"); if (!box) return; const me = ++qTurn;
+  if (q.length < 2) {
+    found = null; const last = LS.get("searches", []);
+    box.innerHTML = !A.addons().length ? `<p class="note">Ajoute d'abord un add-on dans <a class="link" href="#/sources">Sources</a>.</p>`
+      : last.length ? `<h2 class="sub">Recherches récentes</h2><div class="chips wrap">${last.map((x) => `<button class="chip" data-do="again" data-q="${esc(x)}">${esc(x)}</button>`).join("")}</div>` : `<p class="note">Tape au moins deux lettres.</p>`;
+    return;
+  }
+  box.innerHTML = `<p class="note">Recherche en cours…</p>`;
+  const r = await A.search(q); if (me !== qTurn) return;
+  found = r; showResults();
+}
+function showResults() {
+  const box = $("#res"); if (!box || !found) return;
+  const by = (k) => found.items.filter((m) => m.kind === k);
+  const part = { track: (m) => rows(m.map(A.asTrack)), artist: (m) => `<div class="grid">${m.map(card).join("")}</div>`, album: (m) => `<div class="grid">${m.map(card).join("")}</div>`, playlist: (m) => `<div class="grid">${m.map(card).join("")}</div>` };
+  let html = "";
+  for (const [k, name] of TABS.slice(1)) { const items = by(k); if (!items.length || (tab !== "all" && tab !== k)) continue; html += tab === "all" ? section(name, k === "track" ? part.track(items.slice(0, 6)) : rail(items.slice(0, 18))) : part[k](items); }
+  const warn = found.failed ? `<p class="note">${found.failed === found.asked ? "Tes add-ons ne répondent pas" : "Un add-on n'a pas répondu"}, la liste peut être incomplète. <button class="link" data-do="retrySearch">Réessayer</button></p>` : "";
+  box.innerHTML = (html || `<p class="note">Rien trouvé pour « ${esc(q)} »${tab === "all" ? "" : " dans cette catégorie"}.</p>`) + warn; mark();
+  if (html) LS.set("searches", [q, ...LS.get("searches", []).filter((x) => norm(x) !== norm(q))].slice(0, 8));
+}
+
+function favorites() {
+  const t = L.likedTracks(), m = L.likedItems(), r = L.recentTracks();
+  main.innerHTML = `<div class="page"><h1 class="title">Favoris</h1>${m.length ? section("Albums, artistes et playlists", rail(m)) : ""}
+    ${t.length ? `<section class="row"><header class="row-h"><h2>Titres aimés</h2><button class="more" data-do="playLikes">Tout écouter</button></header>${rows(t)}</section>` : ""}
+    ${!m.length && !t.length ? `<p class="note">Touche le cœur sur un titre ou un album pour le retrouver ici.</p>` : ""}
+    ${r.length ? section("Derniers titres écoutés", rows(r.slice(0, 20))) : ""}</div>`; mark();
+}
+
+function sourcesPage() {
+  const list = A.addons();
+  main.innerHTML = `<div class="page narrow"><h1 class="title">Sources</h1><p class="lead">Colle l'adresse d'un add-on de musique compatible Stremio. Elle se termine en général par manifest.json.</p>
+    <form class="install" id="install"><label class="sr" for="url">Adresse de l'add-on</label><input id="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…/manifest.json"><button class="btn" type="submit">Installer</button></form>
+    <p class="msg" id="msg" role="alert" hidden></p>
+    ${list.length ? `<h2 class="sub">Add-ons installés</h2><ul class="addons">${list.map((a, i) => `<li>${cover({ name: a.manifest.name, cover: a.manifest.logo }, "sm")}<div class="addon-x"><strong>${esc(a.manifest.name)}</strong><span>${esc(a.manifest.description || new URL(a.url).host)}</span></div>
+      ${i ? `<button class="icon-btn" data-do="addonUp" data-url="${esc(a.url)}" aria-label="Rendre ${esc(a.manifest.name)} plus prioritaire">${icon("up")}</button>` : ""}<button class="icon-btn" data-do="addonMenu" data-url="${esc(a.url)}" aria-label="Retirer ${esc(a.manifest.name)}">${icon("trash")}</button></li>`).join("")}</ul>${list.length > 1 ? `<p class="note">Le premier de la liste est essayé en priorité.</p>` : ""}` : `<div class="btns">${demoBtn}</div>`}
+    <p class="legal">O Music est un lecteur : il n'héberge aucune musique et n'en fournit pas. Tu choisis tes add-ons, et tu vérifies que tu as le droit d'écouter ce qu'ils proposent.</p><p class="legal">Version ${esc((window.OM_VERSION || {}).name || "")}</p></div>`;
+  $("#install").onsubmit = (e) => { e.preventDefault(); install($("#url").value, e.target.querySelector("button")); };
+}
+async function install(url, btn) {
+  const msg = $("#msg"), label = btn && btn.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = "Installation…"; } if (msg) msg.hidden = true;
+  try { const r = await A.install(url); toast(`« ${r.addon.manifest.name} » est ${r.updated ? "à jour" : "installé"}.`); if (location.hash === "#/" || !location.hash) route(); else location.hash = "#/"; }
+  catch (e) {
+    if (msg) { msg.innerHTML = esc(e.message) + (e.configure ? ` <a class="link" href="${esc(e.configure)}" target="_blank" rel="noopener">Ouvrir la page de réglage</a>` : ""); msg.hidden = false; } else toast(e.message);
+    if (btn) { btn.disabled = false; btn.textContent = label; }
+  }
+}
+
+// ------------------------------------------------------------------ navigation
+const scrolls = new Map(); let here = "";
+async function route() {
+  const h = location.hash || "#/", p = h.slice(2).split("/").map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+  if (here) scrolls.set(here, main.scrollTop);
+  const same = here === h; here = h; view++; sheet = null; lists.clear();
+  const nav = { "": "home", recherche: "search", favoris: "heart", sources: "sources" }[p[0]];
+  $$(".nav-link").forEach((a) => { if (a.dataset.nav === nav) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  const me = view, y = same ? main.scrollTop : scrolls.get(h) || 0; main.scrollTop = 0;
+  const job = p[0] === "fiche" ? detail(p[1], p[2]) : p[0] === "catalogue" ? catalogPage(Number(p[1]), p[2], p[3]) : p[0] === "recherche" ? searchPage() : p[0] === "favoris" ? favorites() : p[0] === "sources" ? sourcesPage() : home();
+  main.scrollTop = y; await job; if (me === view && y && main.scrollTop < y) main.scrollTop = y;
+}
+window.addEventListener("hashchange", route);
+const LABELS = { home: "Accueil", search: "Recherche", heart: "Favoris", sources: "Sources" };
+$$(".nav-link").forEach((a) => { a.innerHTML = icon(a.dataset.nav) + `<span>${LABELS[a.dataset.nav]}</span>`; });
+
+// ------------------------------------------------------------------ lecteur : barre et écran complet
+const btn = (act, ic, label, cls = "") => `<button class="icon-btn ${cls}" data-do="${act}" aria-label="${label}">${icon(ic)}</button>`;
+const controls = `<div class="ctrl">${btn("shuffle", "shuffle", "Lecture aléatoire", "opt")}${btn("prev", "prev", "Titre précédent", "solid")}<button class="play-btn" data-do="toggle"></button>${btn("next", "next", "Titre suivant", "solid")}${btn("repeat", "repeat", "Répéter", "opt")}</div>
+  <div class="seek"><span class="t0">0:00</span><input class="range pos" type="range" min="0" max="1000" value="0" aria-label="Position dans le titre"><span class="t1">0:00</span></div>`;
+function buildPlayer() {
+  bar.innerHTML = `<button class="bar-x" data-do="openNow" aria-label="Ouvrir le lecteur"><span class="p-cover"></span><span class="bar-t"><strong class="p-title"></strong><span class="p-artist"></span></span></button>
+    <button class="icon-btn like" data-do="like" aria-label="Aimer ce titre">${icon("heart")}</button><div class="bar-c">${controls}</div>
+    <div class="bar-m"><button class="icon-btn solid" data-do="toggle"></button>${btn("next", "next", "Titre suivant", "solid")}</div>
+    <div class="bar-v">${btn("toggleSide", "queue", "File d'attente")}${btn("mute", "vol", "Couper le son")}<input class="range vol" type="range" min="0" max="100" aria-label="Volume"></div><i class="thin"></i>`;
+  nowEl.innerHTML = `<header class="now-h">${btn("closeNow", "down", "Fermer le lecteur")}<span class="now-from"></span>${btn("nowMenu", "more", "Options du titre")}</header>
+    <div class="now-b"><div class="now-l"><span class="p-cover big"></span><div class="now-t"><div><strong class="p-title"></strong><span class="p-artist"></span></div><button class="icon-btn like" data-do="like" aria-label="Aimer ce titre">${icon("heart")}</button></div><p class="now-err" role="alert" hidden></p><div class="now-c">${controls}</div></div>
+    <div class="now-q"><button class="q-tab" data-do="toggleQueue" aria-expanded="false">${icon("queue")}<span>À suivre</span></button><h2 class="q-h">File d'attente</h2><ol class="queue"></ol></div></div>`;
+  $$(".range.pos").forEach((r) => {
+    r.addEventListener("input", () => { dragging = true; const v = (r.value / 1000) * P.duration(); r.style.setProperty("--p", r.value / 10 + "%"); r.parentNode.querySelector(".t0").textContent = fmtTime(v); });
+    r.addEventListener("change", () => { dragging = false; P.seek((r.value / 1000) * P.duration()); });
+  });
+  const v = $(".range.vol"); v.addEventListener("input", () => P.setVolume(v.value / 100));
+}
+let dragging = false;
+function drawTrack() {
+  const t = P.current(), on = !!t; bar.hidden = !on; document.body.classList.toggle("has-bar", on);
+  if (!on) { nowEl.hidden = true; return; }
+  if (wide.matches) nowEl.hidden = !LS.get("side", true);
+  $$(".p-cover").forEach((e) => { e.innerHTML = cover(t); }); $$(".p-title").forEach((e) => { e.textContent = t.title; }); $$(".p-artist").forEach((e) => { e.textContent = t.artist || (t.ctx && t.ctx.name) || ""; });
+  $(".now-from").textContent = t.album || (t.ctx && t.ctx.name) || "En lecture";
+  document.title = `${t.title}${t.artist ? " · " + t.artist : ""} · O Music`; drawLike(); drawQueue(); drawTime(); mark();
+}
+function drawLike() { const on = L.isLiked(P.current()); $$(".like").forEach((b) => b.setAttribute("aria-pressed", on)); }
+function drawState() {
+  const on = P.playing(), wait = S.loading;
+  $$('[data-do="toggle"]').forEach((b) => { if (b.classList.contains("resume")) return; b.innerHTML = wait ? '<i class="spin"></i>' : icon(on ? "pause" : "play", "fill"); b.setAttribute("aria-label", on || wait ? "Pause" : "Lecture"); });
+  $$('[data-do="shuffle"]').forEach((b) => b.setAttribute("aria-pressed", S.shuffle));
+  $$('[data-do="repeat"]').forEach((b) => { b.innerHTML = icon(S.repeat === "one" ? "repeat1" : "repeat"); b.setAttribute("aria-pressed", S.repeat !== "off"); b.setAttribute("aria-label", { off: "Répéter", all: "Répéter : toute la file", one: "Répéter : ce titre" }[S.repeat]); });
+  const err = $(".now-err"); err.textContent = S.error; err.hidden = !S.error; document.body.classList.toggle("is-playing", on);
+  if (on) { const r = $(".resume"); if (r) r.remove(); } drawTime();
+}
+function drawTime() {
+  const d = P.duration(), p = Math.min(P.position(), d || Infinity), pc = d ? (p / d) * 100 : 0; $(".thin").style.setProperty("--p", pc + "%"); if (dragging) return;
+  $$(".range.pos").forEach((r) => { r.value = pc * 10; r.style.setProperty("--p", pc + "%"); r.setAttribute("aria-valuetext", `${fmtTime(p)} sur ${fmtTime(d)}`); }); $$(".t0").forEach((e) => { e.textContent = fmtTime(p); }); $$(".t1").forEach((e) => { e.textContent = fmtTime(d); });
+}
+function drawVolume() { const v = P.volume() * 100, r = $(".range.vol"); r.value = v; r.style.setProperty("--p", v + "%"); $('[data-do="mute"]').innerHTML = icon(v ? "vol" : "mute"); }
+function drawQueue() {
+  const from = S.i, items = S.queue.slice(from + 1, from + 101);
+  $(".queue").innerHTML = items.length ? items.map((t, k) => `<li><button class="track-main" data-do="goto" data-i="${from + 1 + k}">${cover(t, "sm")}<span class="track-x"><span class="track-t">${esc(t.title)}</span><span class="track-s">${esc(t.artist)}</span></span></button><button class="icon-btn" data-do="unqueue" data-i="${from + 1 + k}" aria-label="Retirer ${esc(t.title)} de la file">${icon("x")}</button></li>`).join("") : `<li class="note">Rien d'autre à suivre. Ajoute des titres depuis leur menu.</li>`;
+}
+/** Repère le titre en cours dans les listes affichées. */
+function mark() { const t = P.current(), k = t && A.tkey(t); $$(".track", main).forEach((e) => e.classList.toggle("on", e.dataset.key === k)); }
+
+// Écran complet (téléphone) : une étape d'historique, pour que le bouton retour le ferme
+const opened = () => !nowEl.hidden && !wide.matches;
+function openNow() { if (wide.matches || !P.current() || opened()) return; nowEl.hidden = false; history.pushState({ now: 1 }, ""); $("[data-do=closeNow]").focus({ preventScroll: true }); }
+function closeNow() { if (opened()) history.back(); }
+window.addEventListener("popstate", () => { if (!wide.matches) { nowEl.hidden = true; nowEl.classList.remove("show-q"); } if (menu.open) menu.close(); });
+wide.addEventListener("change", () => { nowEl.classList.remove("show-q"); nowEl.hidden = !(wide.matches && P.current() && LS.get("side", true)); });
+{ // Glisser vers le bas pour fermer
+  let y0 = null, dy = 0;
+  nowEl.addEventListener("touchstart", (e) => { y0 = !wide.matches && !e.target.closest("input,.queue") ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  nowEl.addEventListener("touchmove", (e) => { if (y0 === null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (dy > 8) nowEl.style.transform = `translateY(${dy}px)`; }, { passive: true });
+  const end = () => { if (y0 === null) return; y0 = null; nowEl.style.transform = ""; if (dy > 120) closeNow(); };
+  nowEl.addEventListener("touchend", end); nowEl.addEventListener("touchcancel", () => { dy = 0; end(); });
+}
+
+// ------------------------------------------------------------------ menu d'un titre
+let menuTrack = null;
+function openMenu(t, inQueue) {
+  menuTrack = t; const item = (act, ic, label) => `<button class="menu-i" data-do="${act}">${icon(ic)}${label}</button>`;
+  menu.innerHTML = `<header>${cover(t, "sm")}<div><strong>${esc(t.title)}</strong><span>${esc(t.artist)}</span></div></header>${inQueue ? "" : item("mNext", "after", "Écouter juste après") + item("mLast", "add", "Ajouter à la file d'attente")}${item("mLike", "heart", L.isLiked(t) ? "Retirer des favoris" : "Ajouter aux favoris")}${t.ctx ? item("mCtx", "disc", { album: "Voir l'album", playlist: "Voir la playlist", artist: "Voir l'artiste" }[t.ctx.kind] || "Voir la fiche") : ""}${item("mClose", "x", "Fermer")}`;
+  menu.showModal();
+}
+menu.addEventListener("click", (e) => { if (e.target === menu) menu.close(); });
+
+const listOf = (el) => lists.get(el.closest("[data-list]").dataset.list);
+const DO = {
+  playAt: (b) => { const l = listOf(b), i = Number(b.dataset.i), cur = P.current(); if (cur && A.tkey(cur) === A.tkey(l[i])) P.toggle(); else P.playList(l, i); },
+  trackMenu: (b) => openMenu(listOf(b)[Number(b.dataset.i)]), nowMenu: () => openMenu(P.current(), true),
+  playSheet: () => P.playList(sheet.tracks), mixSheet: () => P.playList(sheet.tracks, 0, true),
+  saveSheet: (b) => { const on = L.toggleSave(sheet); b.setAttribute("aria-pressed", on); toast(on ? "Ajouté à tes favoris." : "Retiré de tes favoris."); },
+  playLikes: () => P.playList(L.likedTracks()),
+  toggle: P.toggle, next: P.next, prev: P.prev, shuffle: P.toggleShuffle, repeat: P.cycleRepeat,
+  mute: () => { const v = P.volume(); if (v) { LS.set("lastVol", v); P.setVolume(0); } else P.setVolume(LS.get("lastVol", 1)); },
+  like: () => { L.toggleLike(P.current()); drawLike(); if (location.hash === "#/favoris") route(); },
+  openNow, closeNow, goto: (b) => P.go(Number(b.dataset.i)), unqueue: (b) => P.removeAt(Number(b.dataset.i)),
+  toggleQueue: (b) => { const on = nowEl.classList.toggle("show-q"); b.setAttribute("aria-expanded", on); },
+  toggleSide: () => { LS.set("side", nowEl.hidden); nowEl.hidden = !nowEl.hidden; },
+  mNext: () => { menu.close(); P.playNext(menuTrack); }, mLast: () => { menu.close(); P.addLast(menuTrack); }, mClose: () => menu.close(),
+  mLike: () => { menu.close(); toast(L.toggleLike(menuTrack) ? "Ajouté à tes favoris." : "Retiré de tes favoris."); drawLike(); if (location.hash === "#/favoris") route(); },
+  mCtx: () => { menu.close(); const to = href(menuTrack.ctx); if (opened()) { window.addEventListener("popstate", () => { location.hash = to; }, { once: true }); history.back(); } else location.hash = to; },
+  back: () => { if (scrolls.size) history.back(); else location.hash = "#/"; }, reload: route, retrySearch: runSearch,
+  tab: (b) => { tab = b.dataset.k; $$(".chip[data-k]").forEach((x) => x.setAttribute("aria-pressed", x === b)); showResults(); },
+  again: (b) => { q = b.dataset.q; $("#q").value = q; runSearch(); },
+  demo: (b) => install(DEMO, b), addonUp: (b) => { A.moveUp(b.dataset.url); sourcesPage(); },
+  addonMenu: (b) => { const a = A.addons().find((x) => x.url === b.dataset.url); menu.innerHTML = `<header><div><strong>Retirer « ${esc(a.manifest.name)} » ?</strong><span>Tes favoris restent, mais ses titres ne se liront plus.</span></div></header><button class="menu-i danger" data-do="addonOut" data-url="${esc(a.url)}">${icon("trash")}Retirer</button><button class="menu-i" data-do="mClose">${icon("x")}Annuler</button>`; menu.showModal(); },
+  addonOut: (b) => { A.remove(b.dataset.url); menu.close(); sourcesPage(); },
+};
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-do]"); if (b && DO[b.dataset.do]) DO[b.dataset.do](b); });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !menu.open && opened()) return closeNow();
+  if (e.code !== "Space" || e.target.closest("input,button,a,textarea,dialog")) return; e.preventDefault(); P.toggle();
+});
+
+// ------------------------------------------------------------------ démarrage
+buildPlayer();
+P.bus.addEventListener("track", drawTrack); P.bus.addEventListener("state", drawState); P.bus.addEventListener("queue", () => { if (P.current()) drawQueue(); }); P.bus.addEventListener("time", drawTime); P.bus.addEventListener("volume", drawVolume);
+initMedia(); drawState(); drawVolume(); P.restore(); route();
+// Android : le bouton retour revient en arrière, et depuis l'accueil il réduit l'appli sans couper la musique
+const App = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+if (App && App.addListener && window.Capacitor.getPlatform() === "android") App.addListener("backButton", () => { if (menu.open) menu.close(); else if (opened()) closeNow(); else if (!["", "#/"].includes(location.hash)) history.back(); else App.minimizeApp(); });

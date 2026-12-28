@@ -1,0 +1,9 @@
+{
+  "name": "o-music-mobile", "version": "1.0.0", "private": true, "description": "O Music pour iPhone et téléphone Android",
+  "scripts": { "sync": "cap sync" },
+  "dependencies": {
+    "@capacitor/android": "8.6.2", "@capacitor/app": "^8.1.2", "@capacitor/core": "8.6.2", "@capacitor/ios": "8.6.2",
+    "@capgo/capacitor-media-session": "^8.1.12"
+  },
+  "devDependencies": { "@capacitor/cli": "8.6.2" }
+}

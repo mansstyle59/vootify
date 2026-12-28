@@ -1,0 +1,16 @@
+{
+  "name": "o-music-desktop", "productName": "O Music", "version": "1.0.0", "private": true, "author": "O Music",
+  "description": "O Music pour Mac et Windows", "main": "main.js",
+  "scripts": { "start": "electron ." },
+  "devDependencies": { "electron": "^45.8.2", "electron-builder": "^26.18.0" },
+  "build": {
+    "appId": "app.omusic.desktop", "productName": "O Music", "asar": true,
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "www/**/*", "package.json"],
+    "mac": { "category": "public.app-category.music", "icon": "build/icon.png", "target": ["dmg"], "identity": null, "hardenedRuntime": false, "darkModeSupport": true },
+    "dmg": { "title": "O Music", "artifactName": "O-Music-macOS.dmg" },
+    "win": { "icon": "build/icon.png", "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }] },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "artifactName": "O-Music-Windows-Setup.exe" },
+    "portable": { "artifactName": "O-Music-Windows-Portable.exe" }
+  }
+}

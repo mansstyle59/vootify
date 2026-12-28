@@ -1,0 +1,86 @@
+name: Compiler O Music (Android, iPhone, Mac, Windows)
+on:
+  push: { branches: [Root, "ci/**"] }
+  workflow_dispatch:
+permissions: { contents: write }
+env:
+  BUILD_NUMBER: ${{ github.run_number }}
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: "22" }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Préparer
+        working-directory: mobile
+        run: |
+          npm ci
+          printf 'window.OM_VERSION = { name: "1.0.%s" };\n' "$BUILD_NUMBER" > ../www/version.js
+          npx cap sync android
+      - name: Compiler l'APK
+        working-directory: mobile/android
+        env:
+          OM_CLE_B64: ${{ secrets.OM_CLE_B64 }}
+          OM_CLE_MDP: ${{ secrets.OM_CLE_MDP }}
+        run: |
+          if [ -n "$OM_CLE_B64" ] && [ -n "$OM_CLE_MDP" ]; then
+            export OM_CLE_FICHIER="$RUNNER_TEMP/om.p12"; printf %s "$OM_CLE_B64" | tr -d '[:space:]' | base64 -d > "$OM_CLE_FICHIER"
+          else echo "::warning::Secrets OM_CLE_B64 et OM_CLE_MDP absents : APK signé pour essai seulement, à désinstaller avant la version suivante."; fi
+          chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+          mkdir -p ../../dist && cp app/build/outputs/apk/release/app-release.apk ../../dist/O-Music-Android.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: dist/*, if-no-files-found: error }
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: "22" }
+      - name: Préparer
+        working-directory: mobile
+        run: |
+          npm ci
+          printf 'window.OM_VERSION = { name: "1.0.%s" };\n' "$BUILD_NUMBER" > ../www/version.js
+          npx cap sync ios
+      - name: Compiler l'IPA (non signé, pour ESign ou KSign)
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            MARKETING_VERSION="1.0.${BUILD_NUMBER}" CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir -p Payload ../../../dist && cp -R build/Build/Products/Release-iphoneos/App.app Payload/ && zip -qr ../../../dist/O-Music-iPhone.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: ios, path: dist/*, if-no-files-found: error }
+  desktop:
+    strategy: { matrix: { include: [{ os: macos-latest, args: "--mac dmg --universal" }, { os: windows-latest, args: "--win nsis portable --x64" }] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: "22" }
+      - name: Compiler
+        shell: bash
+        working-directory: desktop
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+        run: |
+          printf 'window.OM_VERSION = { name: "1.0.%s" };\n' "$BUILD_NUMBER" > ../www/version.js
+          rm -rf www && cp -R ../www www && npm ci
+          npm pkg set version="1.0.${BUILD_NUMBER}"
+          npx electron-builder ${{ matrix.args }} --publish never
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.os }}", path: "desktop/dist/O-Music-*.*", if-no-files-found: error }
+  version:
+    name: Publier la version
+    if: github.ref == 'refs/heads/Root'
+    needs: [android, ios, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: rm -f dist/*.blockmap && ls -lh dist
+      - uses: softprops/action-gh-release@v2
+        with: { tag_name: "v1.0.${{ github.run_number }}", target_commitish: "${{ github.sha }}", name: "O Music 1.0.${{ github.run_number }}", files: dist/*, make_latest: true, generate_release_notes: false }
