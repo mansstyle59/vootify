@@ -75,7 +75,7 @@ function supports(a, resource, type, id) {
 export function kindOf(type) {
   const t = norm(type);
   if (/artist|singer|band/.test(t)) return "artist";
-  if (/playlist|mix/.test(t)) return "playlist";
+  if (/playlist|mix|^import$/.test(t)) return "playlist";
   if (/track|song|title|titre|single/.test(t)) return "track";
   return "album";
 }
@@ -125,8 +125,11 @@ export async function search(q) {
     failed: res.filter((r) => r.status === "rejected").length, asked: jobs.length };
 }
 
+/** Playlists importées d'un compte (accounts.js) : elles n'appartiennent à aucun add-on. */
+export const local = { meta: null, found: null };
 /** Fiche complète d'un album, d'une playlist ou d'un artiste, avec ses titres. */
 export async function meta(type, id) {
+  if (type === "import") return local.meta(id);
   const hits = list.filter((a) => supports(a, "meta", type, id));
   let failed = 0;
   for (const a of hits) {
@@ -159,9 +162,39 @@ export const tkey = (t) => pkey(t.type, t.id);
 const ready = new Map();
 export const readySources = (t) => { const r = ready.get(tkey(t)); return r && Date.now() - r.at < 6e5 ? r.items : null; };
 export const dropSources = (t) => ready.delete(tkey(t));
+/** Titre réduit à l'essentiel : sans « feat. », « Remastered 2011 », ponctuation ni accents. */
+const bare = (s) => norm(s).replace(/[([][^)\]]*[)\]]/g, " ").replace(/\s-\s.*$/, " ").replace(/\b(feat|ft)\b.*$/, " ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const words = (s) => norm(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const VERSION = /\b(live|remix|karaoke|instrumental|acoustic|acoustique|cover|sped up|slowed)\b/g;
+const version = (s) => [...new Set(norm(s).match(VERSION) || [])].sort().join();
+/** Même titre, même artiste, même version et durée proche. Dans le doute, on ne joue rien plutôt qu'un autre morceau. */
+function same(t, m) {
+  if (m.kind !== "track" || !bare(t.title) || bare(m.name) !== bare(t.title) || version(m.name) !== version(t.title)) return 0;
+  const gap = t.duration && m.duration ? Math.abs(t.duration - m.duration) : null, a = ` ${words(m.artist)} `;
+  const artist = String(t.artist).split(", ").some((n) => words(n) && (a.includes(` ${words(n)} `) || (a.trim() && ` ${words(t.artist)} `.includes(a))));
+  if (gap !== null && gap > 12) return 0;
+  if (!artist && (a.trim() || gap === null || gap > 3)) return 0;
+  return 100 + (words(m.name) === words(t.title) ? 10 : 0) - (gap ?? 6);
+}
+async function match(t) {
+  const best = (items) => items.map((m) => [same(t, m), m]).filter((x) => x[0]).sort((x, y) => y[0] - x[0]).map((x) => x[1])[0];
+  const first = String(t.artist).split(", ")[0], title = t.title.replace(/\s*[([][^)\]]*[)\]]/g, "").replace(/\s-\s.*$/, "") || t.title;
+  let failed = 0;
+  for (const q of [`${title} ${first}`.trim(), title]) { const r = await search(q), m = best(r.items); if (m) return { m }; failed += r.failed; }
+  // Add-ons sans recherche : on regarde dans leurs catalogues d'accueil
+  const rest = await Promise.allSettled(homeRows().filter((r) => !r.cat.extra.some((e) => e.name === "search")).map((r) => catalog(r.addon, r.cat)));
+  return { m: best(rest.flatMap((r) => (r.status === "fulfilled" ? r.value : []))), failed: failed + rest.filter((r) => r.status === "rejected").length };
+}
 /** Liens audio directs d'un titre, par ordre de priorité des add-ons. */
 export async function sources(t) {
   const hit = readySources(t); if (hit) return { items: hit, indirect: 0 };
+  if (t.type === "import") {
+    const { m, failed: ko } = await match(t); if (!m) return { items: [], indirect: 0, failed: ko, missing: !ko };
+    const found = asTrack(m); dropSources(found); const r = await sources(found);
+    if (r.items.length) ready.set(tkey(t), { at: Date.now(), items: r.items });
+    if (m.cover && !t.cover) t.cover = m.cover;
+    local.found(t, m); return r;
+  }
   let indirect = 0, failed = 0;
   const ask = async (type, id) => (await Promise.all(list.filter((a) => supports(a, "stream", type, id)).map(async (a) => {
     try {

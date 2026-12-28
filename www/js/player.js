@@ -53,7 +53,7 @@ function tryUrl(url, at, me) {
 async function load(at = 0) {
   const t = current(), me = ++turn; if (!t) return;
   loaded = false; startAt = at; S.loading = true; S.error = ""; emit("track"); emit("state"); save();
-  let why = "";
+  let why = "", cost = 1;
   try {
     // Sources déjà prêtes : aucune attente, l'enchaînement tient écran verrouillé
     let items = readySources(t);
@@ -61,15 +61,15 @@ async function load(at = 0) {
       audio.pause();
       const r = await sources(t); if (me !== turn) return;
       items = r.items;
-      if (!items.length) why = r.indirect ? "les sources proposées ne sont pas des liens audio directs" : r.failed ? "l'add-on ne répond pas" : "aucune source trouvée";
+      if (!items.length) { if (r.missing) cost = .2; why = r.missing ? "absent de tes add-ons" : r.indirect ? "les sources proposées ne sont pas des liens audio directs" : r.failed ? "l'add-on ne répond pas" : "aucune source trouvée"; }
     }
     for (const s of items) {
-      try { await tryUrl(s.url, at, me); if (me !== turn) return; loaded = true; failures = 0; S.loading = false; emit("state"); prepareNext(); return; }
+      try { await tryUrl(s.url, at, me); if (me !== turn) return; loaded = true; failures = 0; S.loading = false; emit("state"); if (t.type === "import") emit("track"); prepareNext(); return; }
       catch (e) { if (me !== turn) return; why = e.message; }
     }
   } catch (e) { if (me !== turn) return; why = e.message; }
-  dropSources(t); audio.pause(); S.loading = false; S.error = `Lecture impossible : ${why}.`; failures++; emit("state"); toast(`« ${t.title} » : ${why}.`);
-  // Un titre en panne ne bloque pas la file, mais on s'arrête après trois échecs de suite
+  dropSources(t); audio.pause(); S.loading = false; S.error = `Lecture impossible : ${why}.`; failures += cost; emit("state"); toast(`« ${t.title} » : ${why}.`);
+  // Un titre en panne ne bloque pas la file, mais on s'arrête après trois échecs de suite (une quinzaine pour des titres importés absents des add-ons)
   if (failures < 3 && S.i < S.queue.length - 1) setTimeout(() => { if (me === turn) go(S.i + 1); }, 1200);
 }
 function prepareNext() { const t = S.queue[nextIndex(true)]; if (t && t !== current()) sources(t).catch(() => {}); }
@@ -104,6 +104,8 @@ export function next() { const n = nextIndex(false); if (n >= 0) go(n); }
 export function prev() { if (position() > 4 || S.i <= 0) seek(0); else go(S.i - 1); }
 export function play() { if (!current()) return; if (loaded) audio.play().catch(() => {}); else if (!S.loading) { unlock(); failures = 0; load(startAt); } }
 export function pause() { if (S.loading) { turn++; S.loading = false; loaded = false; } audio.pause(); emit("state"); save(); }
+/** Vide la file (déconnexion d'un compte dont elle vient). */
+export function clear() { pause(); turn++; loaded = false; startAt = 0; S.queue = []; S.i = -1; S.error = ""; LS.set("queue", null); emit("track"); emit("state"); }
 export const toggle = () => (playing() || S.loading ? pause() : play());
 export function seek(s) { s = Math.max(0, Math.min(s, duration() || s)); if (loaded) audio.currentTime = s; else startAt = s; emit("time"); save(); }
 export function setVolume(v) { audio.volume = v; audio.muted = v === 0; LS.set("volume", v); emit("volume"); }
