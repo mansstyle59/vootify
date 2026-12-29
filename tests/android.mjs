@@ -14,6 +14,7 @@ const once = async (expression) => { const w = await link(), id = ++n; return ne
   w.addEventListener("message", f); w.addEventListener("close", () => { if (ws === w) ws = null; end(j, new Error("lien coupé")); }, { once: true }); w.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, userGesture: true, returnByValue: true } })); }); };
 const js = async (e) => { for (let i = 0; i < 3; i++) try { return await once(e); } catch (x) { console.log("   (mesure)", x.message, "pid", pid() || "aucun", "au départ", start); await wait(2); } return "sans réponse"; };
 process.on("exit", () => { try { console.log("--- journal\n" + sh("adb logcat -d -t 4000").split("\n").filter((l) => /omusic|FATAL|AndroidRuntime|MediaSession|ForegroundService|Killing|lowmemory|chromium|DEBUG/i.test(l)).slice(-90).join("\n")); } catch (e) { console.log(e.message); } });
+const why = () => { for (const c of [`dumpsys activity exit-info ${PKG}`, "logcat -b crash -d -t 80", "logcat -b events -d | grep -E 'am_(kill|proc_died|crash|anr|proc_start)|killinfo' | tail -25", "cat /proc/meminfo | head -3"]) try { console.log("--- " + c + "\n" + sh(`adb shell "${c}"`).slice(0, 3500)); } catch (e) { console.log(e.message.slice(0, 200)); } };
 const click = (s) => js(`document.querySelector(${JSON.stringify(s)}).click()`), title = () => js("document.querySelector('.bar .p-title').textContent"), at = () => js("document.querySelector('.bar .t0').textContent+' '+document.body.className");
 const session = () => { const d = sh("adb shell dumpsys media_session"), i = d.indexOf(PKG); return i < 0 ? "absente" : (d.slice(i, i + 3500).match(/state=PlaybackState[^\n]*|metadata:[^\n]*/g) || []).join(" | "); };
 console.log("plugins", await js("Object.keys(Capacitor.Plugins).join()"));
@@ -22,7 +23,7 @@ ok(await js("document.querySelectorAll('.card').length") > 5, "add-on installé"
 await click(".card.playlist"); await wait(2); await click("[data-do=playSheet]"); await wait(8);
 ok((await at()).includes("is-playing"), `lecture : ${await title()} ${await at()}`); ok(/state=(PLAYING|3)/.test(session()), "commandes système : " + session());
 ok(!/ServiceRecord/.test("") && sh(`adb shell dumpsys activity services ${PKG}`).includes("isForeground=true"), "service de lecture au premier plan");
-sh("adb shell input keyevent KEYCODE_HOME"); await wait(20); const a = await at(); await wait(10); const b = await at(); ok(pid() === start, "appli toujours en marche"); console.log("   session", session().slice(0, 300)); ok(a !== b && b.includes("is-playing"), `appli quittée : ${a} puis ${b}`);
+sh("adb shell input keyevent KEYCODE_HOME"); await wait(20); const a = await at(); await wait(10); const b = await at(); ok(pid() === start, "appli toujours en marche"); why(); console.log("   session", session().slice(0, 300)); ok(a !== b && b.includes("is-playing"), `appli quittée : ${a} puis ${b}`);
 sh("adb shell input keyevent KEYCODE_SLEEP"); await wait(2);
 sh("adb shell cmd media_session dispatch next"); await wait(8); const t2 = await title(); ok(t2 === "Home", `écran éteint, touche « suivant » : ${t2}`);
 sh("adb shell cmd media_session dispatch pause"); await wait(2); ok(!(await at()).includes("is-playing"), "touche pause"); sh("adb shell cmd media_session dispatch play"); await wait(3); ok((await at()).includes("is-playing"), "touche lecture");
