@@ -9,6 +9,7 @@ function file(req, res, f) {
   if (!m) { res.writeHead(200, { ...h, "Content-Length": size }); return fs.createReadStream(f).pipe(res); }
   const a = Number(m[1]), z = m[2] ? Number(m[2]) : size - 1; res.writeHead(206, { ...h, "Content-Range": `bytes ${a}-${z}/${size}`, "Content-Length": z - a + 1 }); fs.createReadStream(f, { start: a, end: z }).pipe(res);
 }
+const lent = new Set();
 http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, base).pathname);
   const json = (o) => { res.writeHead(200, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }); res.end(JSON.stringify(o)); };
@@ -24,6 +25,18 @@ http.createServer((req, res) => {
   if (p.startsWith("/piege/catalog/")) return json({ metas: [{ id: "bad:1", name: '"><img src=x onerror=window.PIEGE=1>', poster: "javascript:window.PIEGE=1" }] });
   if (p.startsWith("/piege/meta/")) return json({ meta: { id: "bad:1", name: "Album en panne", videos: [{ id: "bad:mort", title: "Lien mort puis bon" }, { id: "bad:indirect", title: "Lien indirect" }] } });
   if (p.startsWith("/piege/stream/")) return json({ streams: p.includes("mort") ? [{ url: base + "/audio/rien.mp3" }, { url: base + "/audio/home.mp3" }] : [{ infoHash: "0".repeat(40) }] });
+  // Add-on aux écritures variées : ancien format, réglage obligatoire, première réponse vide, recherche en panne
+  if (p === "/varie/manifest.json") return json({ id: "varie", name: "Écritures variées", types: ["track", "album"], resources: ["catalog", "stream"], catalogs: [
+    { type: "track", id: "ancien", name: "Ancien", extraSupported: ["search"], extraRequired: ["search"] }, { type: "track", id: "mots", name: "Mots", extra: ["search"] },
+    { type: "album", id: "genre", name: "Genre", extra: [{ name: "search" }, { name: "genre", isRequired: true, options: ["Pop rock"] }] }, { type: "track", id: "lent", name: "Lent", extra: [{ name: "search", isRequired: true }] }] });
+  if ((m = /^\/varie\/catalog\/(\w+)\/(\w+)\/(.+)\.json$/.exec(p))) {
+    const x = Object.fromEntries(m[3].split("&").map((e) => e.split("="))), q = (x.search || "").toLowerCase(), it = (id, name) => ({ id: "varie:" + id, type: m[1], name, artist: "Alon Essai" });
+    if (q === "panne") { res.writeHead(500, { "Access-Control-Allow-Origin": "*" }); return res.end(); }
+    if (m[2] === "lent" && !lent.has(q)) { lent.add(q); return json({ metas: [] }); }
+    const all = { ancien: it("a", "Titre ancien"), mots: it("m", "Titre mots"), genre: x.genre === "Pop rock" && it("g", "Album genre"), lent: it("l", "Titre lent") }[m[2]];
+    return json({ metas: "alon essai".includes(q) && all ? [all] : [] });
+  }
+  if (p.startsWith("/varie/stream/")) return json({ streams: [{ url: base + "/audio/home.mp3" }] });
   if (p === "/video/manifest.json") return json({ id: "films", name: "Films", types: ["movie", "series"], resources: ["catalog"], catalogs: [{ type: "movie", id: "top", name: "Populaires" }] });
   file(req, res, path.join(root, "www", path.normalize(p === "/" ? "/index.html" : p)));
 }).listen(port, () => console.log("http://localhost:" + port));

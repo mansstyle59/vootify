@@ -11,6 +11,6 @@ Lecteur de musique pour téléphone et ordinateur, compatible avec les add-ons S
 | `mobile/` | Android et iPhone (Capacitor) |
 | `desktop/` | Mac et Windows (Electron) |
 | `demo-addon/` | Add-on de démonstration, musique sous licence libre (`LICENCES.md`) |
-| `tests/` | `node tests/serveur.mjs`, puis `python tests/essai.py <chrome> <dossier de captures>` (l'appli) `tests/bibliotheque.py` (playlists, file, minuterie, import) et `tests/comptes.py` (import Spotify, avec un faux compte) ; `tests/android.mjs` sur un émulateur, voir la branche `ci/android` |
+| `tests/` | `node tests/serveur.mjs`, puis `python tests/essai.py <chrome> <dossier de captures>` (l'appli) `tests/recherche.py` (add-ons de formats variés), `tests/bibliotheque.py` (playlists, file, minuterie, import) et `tests/comptes.py` (import Spotify, avec un faux compte) ; `tests/android.mjs` sur un émulateur, voir la branche `ci/android` |
 
 Un push sur `Root` met le site en ligne et publie une version. L'ancienne appli Vootify est conservée dans la branche `vootify-archive`.

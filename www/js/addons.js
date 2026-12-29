@@ -24,7 +24,7 @@ function parseManifest(o) {
     types: arr(o.types).map(String),
     resources: arr(o.resources).map((r) => (typeof r === "string" ? { name: r } : r && r.name ? { name: r.name, types: r.types, idPrefixes: r.idPrefixes } : null)).filter(Boolean),
     catalogs: arr(o.catalogs).filter((c) => c && c.type && c.id).map((c) => {
-      const extra = arr(c.extra).filter((e) => e && e.name).map((e) => ({ name: e.name, isRequired: !!e.isRequired, options: arr(e.options).map(String).slice(0, 80) }));
+      const extra = arr(c.extra).map((e) => (typeof e === "string" ? { name: e } : e)).filter((e) => e && e.name).map((e) => ({ name: e.name, isRequired: !!e.isRequired, options: arr(e.options).map(String).slice(0, 80) }));
       // Ancienne écriture du protocole : extraSupported / extraRequired
       for (const n of arr(c.extraSupported)) if (!extra.some((e) => e.name === n)) extra.push({ name: n, isRequired: false });
       for (const n of arr(c.extraRequired)) { const e = extra.find((x) => x.name === n); if (e) e.isRequired = true; else extra.push({ name: n, isRequired: true }); }
@@ -106,7 +106,8 @@ function remember(items) { for (const m of items) { previews.set(pkey(m.type, m.
 export async function catalog(a, c, extra = {}) {
   const ks = Object.keys(extra).filter((k) => extra[k]);
   const ex = ks.length ? "/" + ks.map((k) => `${enc(k)}=${enc(extra[k])}`).join("&") : "";
-  const d = await cached(`${a.url}/catalog/${enc(c.type)}/${enc(c.id)}${ex}.json`);
+  const url = `${a.url}/catalog/${enc(c.type)}/${enc(c.id)}${ex}.json`, d = await cached(url) || {};
+  if (!arr(d.metas).length) cache.delete(url); // une réponse vide peut venir d'un add-on qui démarre : on redemandera
   const seen = new Set();
   const items = arr(d.metas).map((m) => preview(m, c.type, a)).filter((m) => m && !seen.has(m.id) && seen.add(m.id));
   remember(items); return items;
@@ -130,14 +131,18 @@ export async function refresh() {
 }
 export const canPage = (c) => c.extra.some((e) => e.name === "skip");
 
+/** Catalogues où l'on peut chercher. Un autre réglage obligatoire (genre…) prend sa première valeur. */
+const searchable = (a) => a.manifest.catalogs.filter((c) => c.extra.some((e) => e.name === "search") && c.extra.every((e) => !e.isRequired || e.name === "search" || (e.options || []).length));
+const searchExtra = (c, q) => ({ ...Object.fromEntries(c.extra.filter((e) => e.isRequired && e.name !== "search").map((e) => [e.name, e.options[0]])), search: q });
 export async function search(q) {
-  const jobs = list.flatMap((a) => a.manifest.catalogs.filter((c) => c.extra.some((e) => e.name === "search") && c.extra.every((e) => !e.isRequired || e.name === "search")).map((c) => catalog(a, c, { search: q })));
+  const hits = [], jobs = list.flatMap((a) => searchable(a).map((c) => { hits.push(a.manifest.name); return catalog(a, c, searchExtra(c, q)); }));
   const n = norm(q).split(/\s+/);
   const local = [...known.values()].filter((m) => { const t = norm(`${m.name} ${m.artist}`); return n.every((w) => t.includes(w)); });
   const res = await Promise.allSettled(jobs);
   const seen = new Set();
   return { items: [...res.flatMap((r) => (r.status === "fulfilled" ? r.value : [])), ...local].filter((m) => !seen.has(pkey(m.type, m.id)) && seen.add(pkey(m.type, m.id))),
-    failed: res.filter((r) => r.status === "rejected").length, asked: jobs.length };
+    failed: res.filter((r) => r.status === "rejected").length, asked: jobs.length,
+    down: [...new Set(hits.filter((_, i) => res[i].status === "rejected"))], empty: [...new Set(hits)].filter((n) => hits.every((h, i) => h !== n || (res[i].status === "fulfilled" && !res[i].value.length))), mute: list.filter((a) => !searchable(a).length).map((a) => a.manifest.name) };
 }
 
 /** Playlists importées d'un compte (accounts.js) : elles n'appartiennent à aucun add-on. */

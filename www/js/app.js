@@ -147,7 +147,10 @@ function showResults() {
   const part = { track: (m) => rows(m.map(A.asTrack)), artist: (m) => `<div class="grid">${m.map(card).join("")}</div>`, album: (m) => `<div class="grid">${m.map(card).join("")}</div>`, playlist: (m) => `<div class="grid">${m.map(card).join("")}</div>` };
   let html = "";
   for (const [k, name] of TABS.slice(1)) { const items = by(k); if (!items.length || (tab !== "all" && tab !== k)) continue; html += tab === "all" ? section(name, k === "track" ? part.track(items.slice(0, 6)) : rail(items.slice(0, 18))) : part[k](items); }
-  const warn = found.failed ? `<p class="note">${found.failed === found.asked ? "Tes add-ons ne répondent pas" : "Un add-on n'a pas répondu"}, la liste peut être incomplète. <button class="link" data-do="retrySearch">Réessayer</button></p>` : "";
+  const say = (names, one, many) => (names.length ? `<p class="note">${names.map((n) => `« ${esc(n)} »`).join(", ")} ${names.length > 1 ? many : one}</p>` : "");
+  const retry = `<button class="link" data-do="retrySearch">Réessayer</button>`;
+  const warn = say(found.down, `n'a pas répondu, la liste peut être incomplète. ${retry}`, `n'ont pas répondu, la liste peut être incomplète. ${retry}`)
+    + (html ? "" : say(found.empty, `a bien reçu la recherche, mais n'a renvoyé aucun titre. Essaie le nom complet. ${retry}`, `ont bien reçu la recherche, mais n'ont renvoyé aucun titre. Essaie le nom complet. ${retry}`) + say(found.mute, "ne propose pas de recherche : ses titres se trouvent depuis l'accueil.", "ne proposent pas de recherche : leurs titres se trouvent depuis l'accueil."));
   box.innerHTML = (html || `<p class="note">Rien trouvé pour « ${esc(q)} »${tab === "all" ? "" : " dans cette catégorie"}.</p>`) + warn; mark();
   if (html) LS.set("searches", [q, ...LS.get("searches", []).filter((x) => norm(x) !== norm(q))].slice(0, 8));
 }
