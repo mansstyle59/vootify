@@ -21,11 +21,13 @@ def page(b, w, h, mode={}):
         u = r.request.url; H = {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"Content-Type"}
         if r.request.method == "OPTIONS": return r.fulfill(status=200, headers=H)
         if mode.get("lb") == 401: return r.fulfill(status=401, json={"code":401}, headers=H)
+        if "recording-search" in u: return r.fulfill(json=FX["secours"] if "snake" in u and not mode.get("off") == "tout" else [], headers=H)
+        if "metadata/recording" in u: return r.fulfill(json=FX["details"], headers=H)
         if mode.get("lb") == 500: return r.fulfill(status=500, json={}, headers=H)
         if "stats/sitewide" in u: return r.fulfill(json=FX["titres" if "recordings" in u else "albums"], headers=H)
         ids = json.loads(r.request.post_data); k = "recording" if "recording_mbids" in ids else "artist"; pop = {t["recording_mbid"]: t["total_user_count"] for t in FX["top"]}
         return r.fulfill(json=[{k+"_mbid": i, "total_user_count": pop.get(i)} for i in ids[k+"_mbids"]], headers=H)
-    pg.route("https://musicbrainz.org/**", mbz); pg.route("https://api.listenbrainz.org/**", lbz); pg.route("https://coverartarchive.org/**", lambda r: r.fulfill(path="www/icons/icon-192.png") if os.path.exists("www/icons/icon-192.png") else r.abort())
+    pg.route("https://musicbrainz.org/**", mbz); pg.route("https://api.listenbrainz.org/**", lbz); pg.route("https://labs.api.listenbrainz.org/**", lbz); pg.route("https://coverartarchive.org/**", lambda r: r.fulfill(path="www/icons/icon-192.png") if os.path.exists("www/icons/icon-192.png") else r.abort())
     return pg, log, errs
 def add(pg, name): pg.goto(U+"/#/sources"); pg.fill("#url", f"{U}/{name}/manifest.json"); pg.click("#install .btn"); pg.wait_for_function("location.hash==='#/'")
 def ask(pg, q): pg.click(".nav-link[data-nav=search]"); pg.fill("#q", q)
@@ -59,7 +61,9 @@ with sync_playwright() as p:
     pg, log, errs = page(b, 390, 844, {"lb":500}); pg.goto(U); pg.wait_for_selector("text=Les tops de la semaine ne répondent pas", timeout=15000); ok(pg.locator("#t0 .card").count()>=10 and pg.locator("#main .card.ghost").count()==0, "tops en panne : playlists présentes, message clair")
     pg, log, errs = page(b, 390, 844, {"busy":1}); pg.goto(U+"/#/recherche/dj%20snake"); pg.wait_for_selector("#res .track", timeout=15000); ok(len(log)>=2, "base occupée (503) : nouvel essai réussi")
     pg, log, errs = page(b, 390, 844, {"lb":401}); pg.goto(U+"/#/recherche/dj%20snake"); pg.wait_for_selector("#res .track:has-text('Lean On')", timeout=15000); ok(True, "sans ListenBrainz : MusicBrainz suffit"); pg.wait_for_function(done, timeout=20000); pg.click("#res .card.artist >> nth=0"); pg.wait_for_selector(".tracks .track", timeout=15000); ok(True, "fiche artiste sans ListenBrainz")
-    pg, log, errs = page(b, 390, 844, {"off":True}); add(pg, "demo"); ask(pg, "deeper"); pg.wait_for_selector("#res .track"); ok(True, "base coupée : les add-ons répondent quand même"); pg.wait_for_selector("text=La base musicale ne répond pas", timeout=20000); ok(True, "base coupée : dit clairement")
+    pg, log, errs = page(b, 390, 844, {"off":True}); add(pg, "cherche"); ask(pg, "dj snake"); pg.wait_for_selector("#res .card.artist", timeout=9000); ok(pg.locator("#res .track").count()>=4 and pg.locator("#res .card.artist:has-text('DJ Snake')").count()==1 and pg.locator("#res .card.album").count()==1, "MusicBrainz coupé : le secours donne titres, artiste et album"); pg.screenshot(path="/tmp/cap/base-secours.png"); pg.wait_for_selector("text=la liste est incomplète", timeout=30000); ok(True, "liste incomplète signalée")
+    pg.click("#res .card.artist >> nth=0"); pg.wait_for_selector("#links .card", timeout=60000); ok(pg.locator("#links .card").count()==1, "fiche artiste par le secours"); pg.click(".track:has-text('Let Me Love You') .track-main"); pg.wait_for_function("document.body.classList.contains('is-playing')", timeout=12000); ok(not errs, f"lecture depuis le secours {errs}")
+    pg, log, errs = page(b, 390, 844, {"off":True}); add(pg, "demo"); ask(pg, "deeper"); pg.wait_for_selector("#res .track"); ok(True, "base coupée : les add-ons répondent quand même"); pg.wait_for_selector("text=La base musicale ne répond pas", timeout=40000); ok(True, "base coupée : dit clairement")
     pg, log, errs = page(b, 390, 844); add(pg, "cherche"); ask(pg, "dj"); pg.wait_for_timeout(1000); pg.fill("#q","dj sn"); pg.wait_for_timeout(400); pg.fill("#q","dj snake"); pg.wait_for_selector("#res .card.artist"); pg.wait_for_function(done, timeout=20000); old=[u for _,u in log if "snake" not in u and "arid" not in u]; ok(len(old)<=2, f"recherches abandonnées non envoyées {len(old)}")
     pg.goto(U+"/#/fiche/mb-artist/31445b1e-96f3-4c7f-84ec-dd02e647e690"); pg.reload(); pg.wait_for_selector("h1:has-text('DJ Snake')"); ok(not errs, f"fiche ouverte directement {errs}")
     b.close()

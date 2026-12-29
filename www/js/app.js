@@ -182,7 +182,7 @@ function showResults() {
   const say = (names, one, many) => (names.length ? `<p class="note">${quoted(names)} ${names.length > 1 ? many : one}</p>` : "");
   const retry = `<button class="link" data-do="retrySearch">Réessayer</button>`;
   const warn = say(found.down, `n'a pas répondu, la liste peut être incomplète. ${retry}`, `n'ont pas répondu, la liste peut être incomplète. ${retry}`)
-    + (found.off ? `<p class="note">La base musicale ne répond pas pour l'instant. ${retry}</p>` : "")
+    + (found.off ? `<p class="note">${found.base.length ? "La base musicale est très sollicitée, la liste est incomplète." : "La base musicale ne répond pas pour l'instant."} ${retry}</p>` : "")
     + (!A.addons().length ? `<p class="note">Pour écouter ces titres, ajoute un add-on dans <a class="link" href="#/sources">Sources</a>.</p>` : linksNote(found.links))
     + (html || busy ? "" : say(found.empty, `a bien reçu la recherche, mais n'a renvoyé aucun titre. Essaie le nom complet. ${retry}`, `ont bien reçu la recherche, mais n'ont renvoyé aucun titre. Essaie le nom complet. ${retry}`) + say(found.mute, "ne propose pas de recherche : ses titres se trouvent depuis l'accueil.", "ne proposent pas de recherche : leurs titres se trouvent depuis l'accueil."));
   const blind = A.addons().every(A.linkOnly); // rien ne pourra se lire : on le dit avant la liste, pas après
