@@ -142,15 +142,21 @@ export async function search(q) {
   const seen = new Set();
   return { items: [...res.flatMap((r) => (r.status === "fulfilled" ? r.value : [])), ...local].filter((m) => !seen.has(pkey(m.type, m.id)) && seen.add(pkey(m.type, m.id))),
     failed: res.filter((r) => r.status === "rejected").length, asked: jobs.length,
-    down: [...new Set(hits.filter((_, i) => res[i].status === "rejected"))], empty: [...new Set(hits)].filter((n) => hits.every((h, i) => h !== n || (res[i].status === "fulfilled" && !res[i].value.length))), mute: list.filter((a) => !searchable(a).length).map((a) => a.manifest.name) };
+    down: [...new Set(hits.filter((_, i) => res[i].status === "rejected"))], empty: [...new Set(hits)].filter((n) => hits.every((h, i) => h !== n || (res[i].status === "fulfilled" && !res[i].value.length))), mute: list.filter((a) => !canSearch(a) && canBrowse(a)).map((a) => a.manifest.name), links: list.filter(linkOnly).map((a) => a.manifest.name) };
 }
 
-/** Playlists importées d'un compte (accounts.js) : elles n'appartiennent à aucun add-on. */
-export const local = { meta: null, found: null, mine: null };
+/** Ce que l'on peut faire avec un add-on : parcourir ses rangées sur l'accueil, y chercher, ou seulement lui demander un lien. */
+export const canBrowse = (a) => a.manifest.catalogs.some((c) => !c.extra.some((e) => e.isRequired));
+export const canSearch = (a) => searchable(a).length > 0;
+export const linkOnly = (a) => !canBrowse(a) && !canSearch(a);
+
+/** Fiches qui n'appartiennent à aucun add-on : compte importé (accounts.js), playlists (library.js), base musicale (catalogue.js). */
+export const local = { meta: null, found: null, mine: null, base: null };
 /** Fiche complète d'un album, d'une playlist ou d'un artiste, avec ses titres. */
 export async function meta(type, id) {
   if (type === "import") return local.meta(id);
   if (type === "mine") return local.mine(id);
+  if (type.startsWith("mb-")) return local.base(type, id);
   const hits = list.filter((a) => supports(a, "meta", type, id));
   let failed = 0;
   for (const a of hits) {
@@ -176,7 +182,7 @@ export async function meta(type, id) {
   throw new Error(hits.length ? "L'add-on ne répond pas." : "Aucun add-on installé ne connaît cette fiche.");
 }
 /** Carte de type « titre » : lisible directement. */
-export const asTrack = (m) => ({ id: m.id, type: m.type, title: m.name, artist: m.artist, album: "", cover: m.cover, duration: m.duration, n: 1, disc: 1, ctx: null });
+export const asTrack = (m) => ({ id: m.id, type: m.type, title: m.name, artist: m.artist, album: m.album || "", cover: m.cover, duration: m.duration, n: 1, disc: 1, ctx: null });
 export const tkey = (t) => pkey(t.type, t.id);
 
 // ------------------------------------------------------------------ sources audio
@@ -185,9 +191,13 @@ export const readySources = (t) => { const r = ready.get(tkey(t)); return r && D
 export const dropSources = (t) => ready.delete(tkey(t));
 /** Titre réduit à l'essentiel : sans « feat. », « Remastered 2011 », ponctuation ni accents. */
 const bare = (s) => norm(s).replace(/[([][^)\]]*[)\]]/g, " ").replace(/\s-\s.*$/, " ").replace(/\b(feat|ft)\b.*$/, " ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-const words = (s) => norm(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+export const words = (s) => norm(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const VERSION = /\b(live|remix|karaoke|instrumental|acoustic|acoustique|cover|sped up|slowed)\b/g;
 const version = (s) => [...new Set(norm(s).match(VERSION) || [])].sort().join();
+/** Clé d'un morceau, pour ne pas l'afficher deux fois : titre réduit, version et premier artiste. */
+export const songKey = (name, artist) => `${bare(name)}|${version(name)}|${words(String(artist).split(/, | feat\.? | ft\.? | & /i)[0])}`;
+/** Titre connu par son nom seulement (liste importée, base musicale) : ce sont les add-ons qui le trouvent. */
+export const byName = (t) => t.type === "import" || t.type === "mb-track";
 /** Même titre, même artiste, même version et durée proche. Dans le doute, on ne joue rien plutôt qu'un autre morceau. */
 function same(t, m) {
   if (m.kind !== "track" || !bare(t.title) || bare(m.name) !== bare(t.title) || version(m.name) !== version(t.title)) return 0;
@@ -209,7 +219,9 @@ async function match(t) {
 /** Liens audio directs d'un titre, par ordre de priorité des add-ons. */
 export async function sources(t) {
   const hit = readySources(t); if (hit) return { items: hit, indirect: 0 };
-  if (t.type === "import") {
+  if (byName(t)) {
+    if (!list.length) return { items: [], blind: "aucun add-on installé" };
+    if (list.every(linkOnly)) return { items: [], blind: "tes add-ons ne permettent pas de chercher un titre" };
     const { m, failed: ko } = await match(t); if (!m) return { items: [], indirect: 0, failed: ko, missing: !ko };
     const found = asTrack(m); dropSources(found); const r = await sources(found);
     if (r.items.length) ready.set(tkey(t), { at: Date.now(), items: r.items });

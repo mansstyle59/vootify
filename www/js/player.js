@@ -1,6 +1,6 @@
 // Lecteur : un seul élément audio, une file d'attente, reprise là où on s'était arrêté.
 import { LS, toast } from "./core.js";
-import { sources, readySources, dropSources } from "./addons.js";
+import { sources, readySources, dropSources, byName } from "./addons.js";
 
 const audio = new Audio();
 audio.preload = "auto";
@@ -61,10 +61,10 @@ async function load(at = 0) {
       audio.pause();
       const r = await sources(t); if (me !== turn) return;
       items = r.items;
-      if (!items.length) { if (r.missing) cost = .2; why = r.missing ? "absent de tes add-ons" : r.indirect ? "les sources proposées ne sont pas des liens audio directs" : r.failed ? "l'add-on ne répond pas" : "aucune source trouvée"; }
+      if (!items.length) { if (r.missing) cost = .2; if (r.blind) cost = 3; why = r.blind ? r.blind : r.missing ? "absent de tes add-ons" : r.indirect ? "les sources proposées ne sont pas des liens audio directs" : r.failed ? "l'add-on ne répond pas" : "aucune source trouvée"; }
     }
     for (const s of items) {
-      try { await tryUrl(s.url, at, me); if (me !== turn) return; loaded = true; failures = 0; S.loading = false; emit("state"); if (t.type === "import") emit("track"); prepareNext(); return; }
+      try { await tryUrl(s.url, at, me); if (me !== turn) return; loaded = true; failures = 0; S.loading = false; emit("state"); if (byName(t)) emit("track"); prepareNext(); return; }
       catch (e) { if (me !== turn) return; why = e.message; }
     }
   } catch (e) { if (me !== turn) return; why = e.message; }

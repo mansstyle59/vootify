@@ -37,6 +37,11 @@ http.createServer((req, res) => {
     return json({ metas: "alon essai".includes(q) && all ? [all] : [] });
   }
   if (p.startsWith("/varie/stream/")) return json({ streams: [{ url: base + "/audio/home.mp3" }] });
+  // Add-on qui ne donne que des liens, et add-on avec recherche qui connaît un titre de DJ Snake (le son reste la musique libre de démonstration)
+  if (p === "/liens/manifest.json") return json({ id: "liens", name: "Liens seuls", description: "Musique", types: ["track"], resources: ["stream"], idPrefixes: ["liens:"], catalogs: [] });
+  if (p === "/cherche/manifest.json") return json({ id: "cherche", name: "Avec recherche", types: ["track"], resources: ["catalog", "stream"], catalogs: [{ type: "track", id: "c", name: "Recherche musique", extra: [{ name: "search", isRequired: true }] }] });
+  if ((m = /^\/cherche\/catalog\/track\/c\/search=(.+)\.json$/.exec(p))) return json({ metas: m[1].toLowerCase().startsWith("let me love you") ? [{ id: "ch:1", type: "track", name: "Let Me Love You (Remix)", artist: "DJ Snake" }, { id: "ch:2", type: "track", name: "Let Me Love You", artist: "DJ Snake feat. Justin Bieber" }] : [] });
+  if (p.startsWith("/cherche/stream/")) return json({ streams: p.includes("ch:2") ? [{ url: base + "/audio/home.mp3" }] : [] });
   if (p === "/video/manifest.json") return json({ id: "films", name: "Films", types: ["movie", "series"], resources: ["catalog"], catalogs: [{ type: "movie", id: "top", name: "Populaires" }] });
   file(req, res, path.join(root, "www", path.normalize(p === "/" ? "/index.html" : p)));
 }).listen(port, () => console.log("http://localhost:" + port));

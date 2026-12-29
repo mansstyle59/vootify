@@ -4,6 +4,7 @@ import * as A from "./addons.js";
 import * as P from "./player.js";
 import * as L from "./library.js";
 import * as C from "./accounts.js";
+import * as B from "./catalogue.js";
 import { icon } from "./icons.js";
 import { initMedia } from "./media.js";
 
@@ -13,7 +14,9 @@ const DEMO = /^https?:$/.test(location.protocol) && !window.Capacitor ? new URL(
 const { S } = P;
 
 // ------------------------------------------------------------------ briques
-const cover = (o, cls = "") => { const n = o.name || o.title || ""; if (o.type === "mine" && o.id === "likes") return `<span class="cover likes ${cls}">${icon("heart", "fill")}</span>`; return `<span class="cover ${cls}"><b aria-hidden="true">${esc([...n.trim()][0] || "O").toUpperCase()}</b>${o.cover ? `<img src="${esc(o.cover)}" alt="" loading="lazy" decoding="async">` : ""}</span>`; };
+// Pochettes de la base musicale : 250 px en liste, 500 px dès qu'elles sont grandes à l'écran
+const sharp = (u, cls) => (cls === "sm" ? u : u.replace(/(coverartarchive\.org\/.+)-250(\.jpg)?$/, "$1-500$2"));
+const cover = (o, cls = "") => { const n = o.name || o.title || ""; if (o.type === "mine" && o.id === "likes") return `<span class="cover likes ${cls}">${icon("heart", "fill")}</span>`; return `<span class="cover ${cls}"><b aria-hidden="true">${esc([...n.trim()][0] || "O").toUpperCase()}</b>${o.cover ? `<img src="${esc(sharp(o.cover, cls))}" alt="" loading="lazy" decoding="async">` : ""}</span>`; };
 // Pochette introuvable : l'initiale prend sa place
 document.addEventListener("error", (e) => { if (e.target.tagName === "IMG" && e.target.closest(".cover")) e.target.remove(); }, true);
 const href = (m) => `#/fiche/${enc(m.type)}/${enc(m.id)}`;
@@ -53,7 +56,7 @@ function home() {
     ${mix.length ? section("Pour toi", rail(mix)) : ""}
     ${mine.length ? section("Tes playlists", rail(mine.slice(0, 24)), `<a class="more" href="#/favoris">Tout voir</a>`) : ""}
     ${C.cards().length ? section("Importé de Spotify", rail(C.cards().slice(0, 24)), `<a class="more" href="#/favoris">Tout voir</a>`) : ""}
-    ${sources.map((r, i) => `<div id="r${i}">${section(r.cat.name, skeleton)}</div>`).join("") || `<p class="note">Tes add-ons n'ont pas de catalogue. Passe par la recherche pour trouver un titre.</p>`}</div>`;
+    ${sources.map((r, i) => `<div id="r${i}">${section(r.cat.name, skeleton)}</div>`).join("") || noRows()}</div>`;
   let failed = 0;
   return Promise.all(sources.map(async (r, i) => {
     let html = "";
@@ -61,6 +64,14 @@ function home() {
     catch { failed++; html = section(r.cat.name, `<p class="note">« ${esc(r.addon.manifest.name)} » ne répond pas. <button class="link" data-do="reload">Réessayer</button></p>`); }
     if (me === view) { const box = $("#r" + i); if (box) box.innerHTML = html; mark(); }
   }));
+}
+
+const quoted = (names) => names.map((n) => `« ${esc(n)} »`).join(", ");
+/** Add-ons qui ne donnent que des liens : dit la même chose sur l'accueil et dans la recherche. */
+const linksNote = (names) => (names.length ? `<p class="note">${quoted(names)} ${names.length > 1 ? "donnent seulement des liens de lecture, sans catalogue ni recherche" : "donne seulement des liens de lecture, sans catalogue ni recherche"} : O Music ne peut pas y retrouver un titre. Il faut un add-on qui permet la recherche, à ajouter dans <a class="link" href="#/sources">Sources</a>.</p>` : "");
+function noRows() {
+  const list = A.addons(), ok = list.filter(A.canSearch).map((a) => a.manifest.name);
+  return (ok.length ? `<p class="note">${quoted(ok)} ${ok.length > 1 ? "n'ont rien à afficher ici, mais leurs titres se trouvent" : "n'a rien à afficher ici, mais ses titres se trouvent"} depuis la <a class="link" href="#/recherche">recherche</a>.</p>` : "") + linksNote(list.filter(A.linkOnly).map((a) => a.manifest.name));
 }
 
 /** Mise en avant : une playlist ou un album de tes add-ons, un nouveau chaque jour. */
@@ -110,6 +121,8 @@ async function detail(type, id) {
     ${m.tracks.length ? (m.kind === "artist" ? "<h2 class=\"sub\">Titres</h2>" : "") + rows(m.tracks, { numbers: m.kind === "album", artist: !sameArtist, own }) : other.length ? "" : `<p class="note">${own ? "Cette playlist est vide. Ajoute des titres depuis leur menu." : likes ? "Touche le cœur sur un titre pour le retrouver ici." : "Aucun titre dans cette fiche."}</p>`}
     <div id="links"></div>${m.description ? `<p class="desc">${esc(m.description)}</p>` : ""}</div>`;
   mark();
+  if (m.items && m.items.length) $("#links").innerHTML = section("Albums et EP", `<div class="grid">${m.items.map(card).join("")}</div>`);
+  if (B.isBase(m)) $("#links").insertAdjacentHTML("beforeend", credit);
   if (other.length) {
     const items = await Promise.all(other.slice(0, 24).map((l) => A.meta(l.type, l.id).catch(() => ({ ...l, artist: "", cover: null, year: "" }))));
     if (me === view) $("#links").innerHTML = section(m.kind === "artist" ? "Albums et playlists" : "À écouter aussi", rail(items));
@@ -117,42 +130,56 @@ async function detail(type, id) {
 }
 
 // ---- recherche
+const credit = `<p class="note credit">Informations et pochettes : <a class="link" href="https://musicbrainz.org" target="_blank" rel="noopener">MusicBrainz</a>, <a class="link" href="https://listenbrainz.org" target="_blank" rel="noopener">ListenBrainz</a> et Cover Art Archive. La lecture passe par tes add-ons.</p>`;
 let q = "", tab = "all", found = null, qTimer, qTurn = 0;
 const TABS = [["all", "Tout"], ["track", "Titres"], ["artist", "Artistes"], ["album", "Albums"], ["playlist", "Playlists"]];
-function searchPage() {
+function searchPage(ask) {
+  if (ask && ask !== q) { q = ask; found = null; }
   main.innerHTML = `<div class="page"><h1 class="title">Recherche</h1><form class="search" role="search">${icon("search")}<input id="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Artiste, album ou titre" aria-label="Artiste, album ou titre" value="${esc(q)}"></form>
     <div class="chips" role="group" aria-label="Filtrer">${TABS.map(([k, n]) => `<button class="chip" data-do="tab" data-k="${k}" aria-pressed="${tab === k}">${n}</button>`).join("")}</div><div id="res" aria-live="polite"></div></div>`;
   const input = $("#q");
   input.oninput = () => { q = input.value.trim(); clearTimeout(qTimer); qTimer = setTimeout(runSearch, 350); };
   $(".search").onsubmit = (e) => { e.preventDefault(); clearTimeout(qTimer); input.blur(); runSearch(); };
   if (wide.matches) input.focus({ preventScroll: true });
-  if (q && found) showResults(); else runSearch();
+  if (q && found && !found.wait) showResults(); else runSearch();
 }
 async function runSearch() {
   const box = $("#res"); if (!box) return; const me = ++qTurn;
   if (q.length < 2) {
     found = null; const last = LS.get("searches", []);
-    box.innerHTML = !A.addons().length ? `<p class="note">Ajoute d'abord un add-on dans <a class="link" href="#/sources">Sources</a>.</p>`
-      : last.length ? `<h2 class="sub">Recherches récentes</h2><div class="chips wrap">${last.map((x) => `<button class="chip" data-do="again" data-q="${esc(x)}">${esc(x)}</button>`).join("")}</div>` : `<p class="note">Tape au moins deux lettres.</p>`;
+    box.innerHTML = last.length ? `<h2 class="sub">Recherches récentes</h2><div class="chips wrap">${last.map((x) => `<button class="chip" data-do="again" data-q="${esc(x)}">${esc(x)}</button>`).join("")}</div>` : `<p class="note">Tape au moins deux lettres.</p>`;
     const g = q ? [] : A.genreList(); if (g.length) box.innerHTML += `<h2 class="sub">Explorer par genre</h2><div class="genres">${g.map((x, i) => `<a class="genre g${i % 6}" href="${esc(`#/catalogue/${x.ai}/${enc(x.type)}/${enc(x.id)}/${enc(x.name)}`)}">${esc(x.name)}</a>`).join("")}</div>`;
     return;
   }
   box.innerHTML = `<p class="note">Recherche en cours…</p>`;
-  const r = await A.search(q); if (me !== qTurn) return;
-  found = r; showResults();
+  // Les add-ons d'abord, puis la base musicale ouverte, qui complète au fur et à mesure
+  const still = () => me === qTurn && !!$("#res"), now = { items: [], base: [], down: [], empty: [], mute: [], links: [], wait: 2, off: false }; found = now;
+  const done = (o) => { Object.assign(now, o); now.wait--; if (still()) showResults(); };
+  await Promise.all([A.search(q).then(done, () => done({})),
+    new Promise((ok) => setTimeout(ok, 500)).then(() => still() && B.find(q, (base) => { now.base = base; showResults(); }, still)).then(() => done({}), (e) => { if (!B.replaced(e)) done({ off: true }); })]);
+}
+/** Résultats de la base que les add-ons n'ont pas déjà donnés. */
+function extras() {
+  const k = (m) => m.kind + (m.kind === "track" ? A.songKey(m.name, m.artist) : A.words(m.name) + (m.kind === "artist" ? "" : "|" + A.words(m.artist))), have = new Set(found.items.map(k));
+  return found.base.filter((m) => !have.has(k(m)));
 }
 function showResults() {
   const box = $("#res"); if (!box || !found) return;
-  const by = (k) => found.items.filter((m) => m.kind === k);
+  const items = [...found.items, ...extras()], by = (k) => items.filter((m) => m.kind === k), busy = found.wait > 0;
   const part = { track: (m) => rows(m.map(A.asTrack)), artist: (m) => `<div class="grid">${m.map(card).join("")}</div>`, album: (m) => `<div class="grid">${m.map(card).join("")}</div>`, playlist: (m) => `<div class="grid">${m.map(card).join("")}</div>` };
   let html = "";
-  for (const [k, name] of TABS.slice(1)) { const items = by(k); if (!items.length || (tab !== "all" && tab !== k)) continue; html += tab === "all" ? section(name, k === "track" ? part.track(items.slice(0, 6)) : rail(items.slice(0, 18))) : part[k](items); }
-  const say = (names, one, many) => (names.length ? `<p class="note">${names.map((n) => `« ${esc(n)} »`).join(", ")} ${names.length > 1 ? many : one}</p>` : "");
+  // Un artiste qui porte exactement ce nom passe en tête
+  const star = by("artist").some((m) => A.words(m.name) === A.words(q)), order = TABS.slice(1).sort((a, b) => (star ? (b[0] === "artist") - (a[0] === "artist") : 0));
+  for (const [k, name] of order) { const items = by(k); if (!items.length || (tab !== "all" && tab !== k)) continue; html += tab === "all" ? section(name, k === "track" ? part.track(items.slice(0, 6)) : rail(items.slice(0, 18))) : part[k](items); }
+  const say = (names, one, many) => (names.length ? `<p class="note">${quoted(names)} ${names.length > 1 ? many : one}</p>` : "");
   const retry = `<button class="link" data-do="retrySearch">Réessayer</button>`;
   const warn = say(found.down, `n'a pas répondu, la liste peut être incomplète. ${retry}`, `n'ont pas répondu, la liste peut être incomplète. ${retry}`)
-    + (html ? "" : say(found.empty, `a bien reçu la recherche, mais n'a renvoyé aucun titre. Essaie le nom complet. ${retry}`, `ont bien reçu la recherche, mais n'ont renvoyé aucun titre. Essaie le nom complet. ${retry}`) + say(found.mute, "ne propose pas de recherche : ses titres se trouvent depuis l'accueil.", "ne proposent pas de recherche : leurs titres se trouvent depuis l'accueil."));
-  box.innerHTML = (html || `<p class="note">Rien trouvé pour « ${esc(q)} »${tab === "all" ? "" : " dans cette catégorie"}.</p>`) + warn; mark();
-  if (html) LS.set("searches", [q, ...LS.get("searches", []).filter((x) => norm(x) !== norm(q))].slice(0, 8));
+    + (found.off ? `<p class="note">La base musicale ne répond pas pour l'instant. ${retry}</p>` : "")
+    + (!A.addons().length ? `<p class="note">Pour écouter ces titres, ajoute un add-on dans <a class="link" href="#/sources">Sources</a>.</p>` : linksNote(found.links))
+    + (html || busy ? "" : say(found.empty, `a bien reçu la recherche, mais n'a renvoyé aucun titre. Essaie le nom complet. ${retry}`, `ont bien reçu la recherche, mais n'ont renvoyé aucun titre. Essaie le nom complet. ${retry}`) + say(found.mute, "ne propose pas de recherche : ses titres se trouvent depuis l'accueil.", "ne proposent pas de recherche : leurs titres se trouvent depuis l'accueil."));
+  const blind = A.addons().every(A.linkOnly); // rien ne pourra se lire : on le dit avant la liste, pas après
+  box.innerHTML = (blind ? warn : "") + (html || (busy ? "" : `<p class="note">Rien trouvé pour « ${esc(q)} »${tab === "all" ? "" : " dans cette catégorie"}.</p>`)) + (busy ? `<p class="note">Recherche en cours…</p>` : "") + (blind ? "" : warn) + (extras().length ? credit : ""); mark();
+  if (html && !busy) LS.set("searches", [q, ...LS.get("searches", []).filter((x) => norm(x) !== norm(q))].slice(0, 8));
 }
 
 function favorites() {
@@ -227,6 +254,7 @@ function privacyPage() {
   main.innerHTML = `<div class="page narrow">${backBtn}<h1 class="title">Confidentialité</h1><div class="prose">
     <p>O Music n'a pas de serveur et ne collecte rien. Tes add-ons, tes favoris, tes playlists, ton historique et ta file d'attente restent sur cet appareil.</p>
     <h2 class="sub">Tes add-ons</h2><p>Quand tu cherches ou écoutes un titre, l'appli interroge directement les add-ons que tu as installés. Ils voient ta demande, comme n'importe quel site.</p>
+    <h2 class="sub">La recherche</h2><p>Pour afficher des titres, des artistes, des albums et des pochettes, l'appli envoie ce que tu cherches à MusicBrainz et ListenBrainz, deux bases musicales ouvertes. Les images viennent de Cover Art Archive. Aucun compte ni identifiant n'est transmis, mais ces sites voient ton adresse IP, comme n'importe quel site.</p>
     <h2 class="sub">Ton compte Spotify</h2><p>Si tu le connectes, tu saisis ton mot de passe chez Spotify, jamais dans O Music. L'appli lit seulement ton nom, tes playlists, tes titres likés et tes albums, pour les copier ici. Pour lire un titre importé, elle le cherche dans tes add-ons, par son nom et son artiste.</p>
     <p>« Déconnecter », dans Sources, efface aussitôt la connexion et tout ce qui venait de Spotify sur cet appareil. Tu peux aussi retirer l'accès depuis <a class="link" href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener">ton compte Spotify</a>.</p></div></div>`;
 }
@@ -249,7 +277,7 @@ async function route() {
   const nav = { "": "home", recherche: "search", favoris: "heart", importer: "heart", sources: "sources" }[p[0]];
   $$(".nav-link").forEach((a) => { if (a.dataset.nav === nav) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   const me = view, y = same ? main.scrollTop : scrolls.get(h) || 0; main.scrollTop = 0;
-  const job = p[0] === "fiche" ? detail(p[1], p[2]) : p[0] === "catalogue" ? catalogPage(Number(p[1]), p[2], p[3], p[4]) : p[0] === "recherche" ? searchPage() : p[0] === "favoris" ? favorites() : p[0] === "importer" ? importPage() : p[0] === "sources" ? sourcesPage() : p[0] === "confidentialite" ? privacyPage() : home();
+  const job = p[0] === "fiche" ? detail(p[1], p[2]) : p[0] === "catalogue" ? catalogPage(Number(p[1]), p[2], p[3], p[4]) : p[0] === "recherche" ? searchPage(p[1]) : p[0] === "favoris" ? favorites() : p[0] === "importer" ? importPage() : p[0] === "sources" ? sourcesPage() : p[0] === "confidentialite" ? privacyPage() : home();
   main.scrollTop = y; await job; if (me === view && y && main.scrollTop < y) main.scrollTop = y;
 }
 window.addEventListener("hashchange", route);

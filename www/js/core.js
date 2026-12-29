@@ -11,11 +11,11 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 export const httpUrl = (u) => (typeof u === "string" && /^https?:\/\//i.test(u.trim()) ? u.trim() : null);
 export const norm = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 
-export async function getJson(url, ms = 20000) {
+export async function getJson(url, ms = 20000, opt = null) {
   let timer;
   const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("délai dépassé")), ms); });
   try {
-    const r = await Promise.race([fetch(url, { headers: { Accept: "application/json" } }), late]);
+    const r = await Promise.race([fetch(url, opt || { headers: { Accept: "application/json" } }), late]);
     if (!r.ok) throw new Error("réponse " + r.status);
     return await Promise.race([r.json(), late]);
   } finally { clearTimeout(timer); }
