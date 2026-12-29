@@ -3,14 +3,14 @@
 import { LS, enc, getJson, norm } from "./core.js";
 import { local, songKey, words } from "./addons.js";
 
-const MB = "https://musicbrainz.org/ws/2/", LB = "https://api.listenbrainz.org/1/", CAA = "https://coverartarchive.org/";
+const MB = "https://musicbrainz.org/ws/2/", LB = "https://api.listenbrainz.org/1/", LABS = "https://labs.api.listenbrainz.org/recording-search/json?query=", CAA = "https://coverartarchive.org/";
 export const isBase = (m) => /^mb-/.test(m.type);
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const memo = new Map(), seen = new Map(); // réponses reçues ; artistes et albums déjà affichés
-let last = 0, chain = Promise.resolve();
+let last = 0, busy = 0, chain = Promise.resolve();
 const GONE = "remplacé";
 
-/** MusicBrainz demande une requête par seconde au plus : elles passent une par une, et celles d'une recherche abandonnée ne partent pas. */
+/** MusicBrainz demande une requête par seconde au plus : elles passent une par une, et celles d'une recherche abandonnée ne partent pas. Base saturée : cinq essais, puis un seul par requête pendant une minute, le secours prend le relais. */
 function mb(path, still = () => true) {
   if (memo.has(path)) return Promise.resolve(memo.get(path));
   const job = chain.then(async () => {
@@ -19,7 +19,7 @@ function mb(path, still = () => true) {
       if (!still()) throw new Error(GONE);
       last = Date.now();
       try { const r = await getJson(MB + path + "&fmt=json"); memo.set(path, r); return r; }
-      catch (e) { if (n >= 2 || !navigator.onLine || /réponse 4(?!29)/.test(e.message)) throw e; await wait(1500 * (n + 1)); }
+      catch (e) { if (n >= (Date.now() < busy ? 0 : 4) || !navigator.onLine || /réponse 4(?!29)/.test(e.message)) { if (n >= 4) busy = Date.now() + 60000; throw e; } await wait(1500 * (n + 1)); }
     }
   });
   chain = job.catch(() => {}); return job;
@@ -28,7 +28,7 @@ function mb(path, still = () => true) {
 async function lb(path, body) {
   const key = path + JSON.stringify(body || ""); if (memo.has(key)) return memo.get(key);
   for (let n = 0; ; n++) {
-    try { const r = await getJson(LB + path, 20000, body && { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (!r || r.error) return null; memo.set(key, r); return r; }
+    try { const r = await getJson(/^https:/.test(path) ? path : LB + path, 20000, body && { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (!r || r.error) return null; memo.set(key, r); return r; }
     catch (e) { if (n || !navigator.onLine || /réponse 4(?!29)/.test(e.message)) return null; await wait(1500); }
   }
 }
@@ -64,23 +64,42 @@ const topOf = (id, still) => recordings(`arid:${id} AND primarytype:single AND s
 /** Chaque mot doit se trouver dans le titre ou dans le nom de l'artiste : « lean on major lazer » marche comme « lean on ». */
 const every = (q, field) => q.split(/\s+/).filter(Boolean).slice(0, 10).map((w) => w.toLowerCase().replace(/[+\-!(){}[\]^"~*?:\\/&|]/g, "\\$&")).map((w) => `(${field}:${w} OR artist:${w})`).join(" AND ");
 
+/** Secours quand MusicBrainz est saturé : la recherche de ListenBrainz, plus courte (dix titres), d'où l'on tire aussi artistes et albums. */
+async function rescue(q) {
+  const ids = listOf(await lb(LABS + enc(q))).map((r) => r.recording_mbid).filter(Boolean), info = ids.length ? await lb(`metadata/recording/?recording_mbids=${ids.join(",")}&inc=artist%20release`) : null;
+  const all = ids.map((id) => ({ id, ...(info && info[id]) })).filter((x) => x.recording && x.artist), n = words(q).split(" "), has = (s) => n.every((w) => ` ${words(s)} `.includes(` ${w} `)), artists = new Map(), albums = new Map();
+  for (const x of all) {
+    const r = x.release || {}; for (const a of x.artist.artists || []) if (has(a.name)) { const m = artists.get(a.artist_mbid) || item("artist", a.artist_mbid, a.name, { exact: norm(a.name) === norm(q), cover: null, seen: 0 }); m.seen++; m.cover = m.cover || (words(x.artist.name).startsWith(words(a.name)) ? art(r) : null); artists.set(m.id, m); }
+    if (r.release_group_mbid && r.album_artist_name && has(`${r.name} ${r.album_artist_name}`) && !albums.has(r.release_group_mbid)) albums.set(r.release_group_mbid, note(item("album", r.release_group_mbid, r.name, { artist: r.album_artist_name, cover: art(r), year: String(r.year || "") })));
+  }
+  const tracks = await ranked(all.filter((x) => has(`${x.recording.name} ${x.artist.name}`)).map((x) => item("track", x.id, x.recording.name, { artist: String(x.artist.name || ""), album: (x.release || {}).name || "", duration: x.recording.length ? x.recording.length / 1000 : null, cover: art(x.release), who: (x.artist.artists || []).map((a) => a.artist_mbid) })));
+  // la base décale parfois les noms d'un titre à plusieurs : pour un même nom, on garde l'identifiant le plus fréquent
+  const once = new Set(), people = [...artists.values()].sort((a, b) => b.exact - a.exact || b.seen - a.seen).filter((m) => { const k = norm(m.name); return !once.has(k) && once.add(k); });
+  return { tracks: songs(tracks, 40), artists: people.map(note), albums: [...albums.values()] };
+}
+
 /** Cherche dans la base. `step` reçoit les résultats au fur et à mesure, `still` dit si la recherche est toujours affichée. */
 export async function find(q, step, still) {
-  const n = norm(q), all = words(q).split(" "); let tracks = [], artists = [], albums = [];
-  const show = () => still() && step([...tracks, ...artists, ...albums]);
-  artists = ((await mb(`artist?query=${enc(q)}&dismax=true&limit=20`, still)).artists || []).map((a) => item("artist", a.id, a.name, { exact: norm(a.name) === n, about: a.disambiguation || "" })).filter((a) => a.exact || all.every((w) => ` ${words(a.name)} `.includes(` ${w} `)));
-  const pop = artists.length > 1 ? await lb("popularity/artist", { artist_mbids: artists.map((a) => a.id) }) : null;
-  for (const p of listOf(pop)) { const a = artists.find((x) => x.id === p.artist_mbid); if (a) a.users = p.total_user_count || 0; }
-  artists = artists.sort((a, b) => b.exact - a.exact || b.users - a.users).slice(0, 8).map(note);
-  const star = artists[0] && artists[0].exact ? artists[0] : null;
-  show();
-  if (star) { tracks = songs(await topOf(star.id, still), 40); star.cover = (tracks.find((t) => t.cover && words(t.artist).startsWith(words(star.name))) || {}).cover || null; }
-  show();
-  tracks = songs([...tracks, ...await recordings(`${every(q, "recording")} AND status:official`, still)], 40); show();
-  const g = await mb(`release-group?query=${enc((star ? `arid:${star.id}` : every(q, "releasegroup")) + " AND (primarytype:album OR primarytype:ep)")}&limit=60`, still);
-  const once = new Set(); albums = (g["release-groups"] || []).map((x) => fromGroup(x)).filter((a) => { const k = words(a.name) + "|" + words(a.artist); return !once.has(k) && once.add(k); });
-  if (star) albums.sort((a, b) => a.extra - b.extra || b.year.localeCompare(a.year));
-  albums = albums.slice(0, 40); show();
+  const n = norm(q), all = words(q).split(" "); let tracks = [], artists = [], albums = [], spare = null, ready = false;
+  const show = () => { if (!still()) return; const s = spare || { tracks: [], artists: [], albums: [] }, not = (list, more) => { const have = new Set(list.map((m) => m.id)); return [...list, ...more.filter((m) => !have.has(m.id))]; };
+    step([...songs([...tracks, ...s.tracks], 40), ...(ready ? artists : not(artists, s.artists)), ...(albums.length ? albums : s.albums)]); };
+  // MusicBrainz met trop de temps : on montre déjà ce que le secours connaît
+  let help = null; const call = () => (help = help || rescue(q).then((r) => { spare = r; show(); }).catch(() => {})), timer = setTimeout(() => still() && call(), 3500);
+  try {
+    const found = (await mb(`artist?query=${enc(q)}&dismax=true&limit=20`, still)).artists || []; clearTimeout(timer);
+    artists = found.map((a) => item("artist", a.id, a.name, { exact: norm(a.name) === n, about: a.disambiguation || "" })).filter((a) => a.exact || all.every((w) => ` ${words(a.name)} `.includes(` ${w} `)));
+    const pop = artists.length > 1 ? await lb("popularity/artist", { artist_mbids: artists.map((a) => a.id) }) : null;
+    for (const p of listOf(pop)) { const a = artists.find((x) => x.id === p.artist_mbid); if (a) a.users = p.total_user_count || 0; }
+    artists = artists.sort((a, b) => b.exact - a.exact || b.users - a.users).slice(0, 8).map(note); ready = true;
+    const star = artists[0] && artists[0].exact ? artists[0] : null;
+    show();
+    if (star) { tracks = songs(await topOf(star.id, still), 40); star.cover = (tracks.find((t) => t.cover && words(t.artist).startsWith(words(star.name))) || {}).cover || null; show(); }
+    tracks = songs([...tracks, ...await recordings(`${every(q, "recording")} AND status:official`, still)], 40); show();
+    const g = await mb(`release-group?query=${enc((star ? `arid:${star.id}` : every(q, "releasegroup")) + " AND (primarytype:album OR primarytype:ep)")}&limit=60`, still);
+    const once = new Set(); albums = (g["release-groups"] || []).map((x) => fromGroup(x)).filter((a) => { const k = words(a.name) + "|" + words(a.artist); return !once.has(k) && once.add(k); });
+    if (star) albums.sort((a, b) => a.extra - b.extra || b.year.localeCompare(a.year));
+    albums = albums.slice(0, 40); show();
+  } catch (e) { clearTimeout(timer); if (still() && !replaced(e)) await call(); throw e; }
 }
 export const replaced = (e) => e.message === GONE;
 
@@ -88,13 +107,13 @@ const asTracks = (list, ctx) => list.map((m, i) => ({ id: m.id, type: m.type, ti
 const DOWN = "La base musicale ne répond pas. Réessaie dans un instant.";
 const need = async (p) => { try { return await p; } catch { throw new Error(DOWN); } };
 async function artistPage(id) {
-  const known = seen.get("mb-artist" + id), top = topOf(id);
+  const known = seen.get("mb-artist" + id), top = topOf(id).catch(() => []);
   const name = known ? known.name : (await need(mb(`artist/${enc(id)}?`))).name;
-  const groups = (await need(mb(`release-group?artist=${enc(id)}&type=album%7Cep&limit=100`)))["release-groups"] || [];
-  let tracks = songs(await top.catch(() => []), 30); if (!tracks.length) tracks = songs(await recordings(`arid:${id} AND status:official`).catch(() => []), 30);
+  let items = [], down = false; try { items = ((await mb(`release-group?artist=${enc(id)}&type=album%7Cep&limit=100`))["release-groups"] || []).map((g) => fromGroup(g, name)).sort((a, b) => a.extra - b.extra || b.year.localeCompare(a.year)).slice(0, 60); } catch { down = true; }
+  let tracks = songs(await top, 30); if (!tracks.length && !down) tracks = songs(await recordings(`arid:${id} AND status:official`).catch(() => []), 30);
+  if (down) { const r = await rescue(name.toLowerCase()).catch(() => null); if (r) { if (!tracks.length) tracks = r.tracks.filter((t) => t.who.includes(id)); items = r.albums; } if (!tracks.length && !items.length) throw new Error(DOWN); }
   const cover = (known && known.cover) || (tracks.find((t) => t.cover && words(t.artist).startsWith(words(name))) || {}).cover || null;
   const m = note(item("artist", id, name, { ...known, cover })), ctx = { type: m.type, id, name, cover, kind: "artist", artist: "" };
-  const items = groups.map((g) => fromGroup(g, name)).sort((a, b) => a.extra - b.extra || b.year.localeCompare(a.year)).slice(0, 60);
   return { ...m, description: "", links: [], tracks: asTracks(tracks, ctx), items };
 }
 async function albumPage(id) {
