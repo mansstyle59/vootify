@@ -1,7 +1,7 @@
 // Petites fonctions communes : stockage, réseau, texte.
 export const LS = {
   get(k, d) { try { const v = localStorage.getItem("om." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem("om." + k, JSON.stringify(v)); } catch { /* mémoire pleine */ } },
+  set(k, v) { try { localStorage.setItem("om." + k, JSON.stringify(v)); return true; } catch { return false; /* mémoire pleine */ } },
 };
 export const $ = (s, root = document) => root.querySelector(s);
 export const $$ = (s, root = document) => [...root.querySelectorAll(s)];

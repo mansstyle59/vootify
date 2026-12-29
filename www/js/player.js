@@ -6,7 +6,7 @@ const audio = new Audio();
 audio.preload = "auto";
 export const bus = new EventTarget();
 const emit = (n) => bus.dispatchEvent(new Event(n));
-export const S = { queue: [], i: -1, shuffle: false, repeat: "off", loading: false, error: "" };
+export const S = { queue: [], i: -1, shuffle: false, repeat: "off", loading: false, error: "", sleep: null };
 let turn = 0, hls = null, startAt = 0, unlocked = false, failures = 0, seq = 0, loaded = false;
 
 export const current = () => S.queue[S.i] || null;
@@ -26,7 +26,7 @@ export function restore() {
 // ------------------------------------------------------------------ chargement
 const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
 /** Safari n'autorise la lecture qu'à partir d'un geste : on « ouvre » l'élément audio pendant le geste, avant l'attente du réseau. */
-function unlock() { if (unlocked) return; unlocked = true; audio.src = SILENCE; const p = audio.play(); if (p) p.catch(() => {}); }
+export function unlock() { if (unlocked) return; unlocked = true; audio.src = SILENCE; const p = audio.play(); if (p) p.catch(() => {}); }
 
 function attach(url) {
   if (hls) { hls.destroy(); hls = null; }
@@ -115,10 +115,17 @@ export function playNext(t) { if (!current()) return playList([t]); S.queue.spli
 export function addLast(t) { if (!current()) return playList([t]); S.queue.push(stamp(t)); save(); emit("queue"); prepareNext(); toast("Ajouté à la file d'attente."); }
 export function removeAt(i) { if (i === S.i || !S.queue[i]) return; S.queue.splice(i, 1); if (i < S.i) S.i--; save(); emit("queue"); prepareNext(); }
 
+/** Déplace un titre de la file. Le titre en cours ne bouge pas. */
+export function move(from, to) { if (from <= S.i || to <= S.i || !S.queue[from] || !S.queue[to] || from === to) return; const [t] = S.queue.splice(from, 1); S.queue.splice(to, 0, t); save(); emit("queue"); prepareNext(); }
+export function clearNext() { S.queue.length = S.i + 1; save(); emit("queue"); }
+/** Minuterie de sommeil : un nombre de minutes, "end" (fin du titre) ou null. Vérifiée au rythme de la lecture, donc aussi écran éteint. */
+export function setSleep(v) { S.sleep = v === "end" ? "end" : v ? Date.now() + v * 60000 : null; emit("state"); }
+const asleep = () => typeof S.sleep === "number" && Date.now() >= S.sleep;
+
 // ------------------------------------------------------------------ événements du son
 let lastSave = 0, noted = null;
 audio.addEventListener("timeupdate", () => {
-  if (!loaded) return; emit("time");
+  if (!loaded) return; if (asleep()) { S.sleep = null; pause(); return; } emit("time");
   if (Date.now() - lastSave > 5000) { lastSave = Date.now(); save(); }
   const t = current(); if (t && noted !== t && audio.currentTime > 5) { noted = t; emit("listened"); }
 });
@@ -128,6 +135,7 @@ audio.addEventListener("waiting", () => { if (loaded) emit("state"); });
 audio.addEventListener("error", () => { if (!loaded || !current()) return; const at = audio.currentTime || startAt; dropSources(current()); if (failures++ < 2) load(at); else { loaded = false; startAt = at; S.error = "La lecture a été coupée."; emit("state"); } });
 audio.addEventListener("ended", () => {
   if (!loaded) return; const n = nextIndex(true);
+  if (S.sleep === "end" || asleep()) { S.sleep = null; loaded = false; startAt = 0; if (n >= 0) S.i = n; noted = null; save(); emit("track"); emit("state"); return; }
   if (n === S.i) { audio.currentTime = 0; audio.play().catch(() => {}); return; }
   if (n >= 0) { S.i = n; noted = null; load(); } else { loaded = false; startAt = 0; save(); emit("state"); emit("time"); }
 });
