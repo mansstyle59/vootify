@@ -14,7 +14,7 @@ def playing(pg, title):
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=chrome, args=["--autoplay-policy=document-user-activation-required"])
     for name, w, h, touch in (("telephone",390,844,True),("ordinateur",1440,900,False)):
-        print("==", name); cx = b.new_context(viewport={"width":w,"height":h}, has_touch=touch, is_mobile=touch, device_scale_factor=2 if touch else 1, locale="fr-FR"); pg = cx.new_page(); errs = []
+        print("==", name); cx = b.new_context(viewport={"width":w,"height":h}, has_touch=touch, is_mobile=touch, device_scale_factor=2 if touch else 1, locale="fr-FR"); cx.route("https://musicbrainz.org/**", lambda r: r.fulfill(json={}, headers={"Access-Control-Allow-Origin":"*"})); pg = cx.new_page(); errs = []
         pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("console", lambda m: m.type=="error" and "404" not in m.text and "ERR_CONNECTION" not in m.text and errs.append(m.text))
         shot = lambda s: (pg.wait_for_timeout(350), pg.screenshot(path=str(out/f"{name}-{s}.png")))
         pg.goto(U); pg.wait_for_selector(".empty"); clean(pg,"bienvenue"); shot("1-bienvenue")
