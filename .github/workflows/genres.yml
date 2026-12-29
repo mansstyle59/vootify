@@ -1,0 +1,14 @@
+name: Genres
+on: { push: { branches: ["ci/genres"] } }
+permissions: { contents: write }
+jobs:
+  genres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node outils/genres.mjs voir 'arid:31445b1e-96f3-4c7f-84ec-dd02e647e690 AND primarytype:single AND status:official' 'arid:31445b1e-96f3-4c7f-84ec-dd02e647e690 AND status:official' 'artistname:akon AND primarytype:single AND status:official'
+      - run: node outils/genres.mjs
+      - run: git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git add www/genres.json && git commit -m "Playlists par genre" && git push

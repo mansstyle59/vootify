@@ -1,0 +1,32 @@
+{
+	"appId": "app.omusic.mobile",
+	"appName": "O Music",
+	"webDir": "../www",
+	"backgroundColor": "#060b1c",
+	"plugins": {
+		"CapacitorHttp": {
+			"enabled": true
+		}
+	},
+	"android": {
+		"allowMixedContent": true,
+		"includePlugins": [
+			"@capacitor/app",
+			"@capgo/capacitor-media-session"
+		]
+	},
+	"ios": {
+		"contentInset": "never",
+		"backgroundColor": "#060b1c",
+		"includePlugins": [
+			"@capacitor/app"
+		]
+	},
+	"server": {
+		"androidScheme": "https",
+		"cleartext": true
+	},
+	"packageClassList": [
+		"AppPlugin"
+	]
+}
