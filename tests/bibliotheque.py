@@ -15,7 +15,7 @@ def drag(pg, sel, a, b):
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=chrome)
     for name, w, h, touch in (("telephone",390,844,True),("petit",320,568,True),("tablette",820,1180,True),("ordinateur",1440,900,False)):
-        print("==", name); cx = b.new_context(viewport={"width":w,"height":h}, has_touch=touch, is_mobile=touch, locale="fr-FR"); pg = cx.new_page(); errs = []
+        print("==", name); cx = b.new_context(viewport={"width":w,"height":h}, has_touch=touch, is_mobile=touch, locale="fr-FR"); [cx.route(u, lambda r: r.fulfill(json={}, headers={"Access-Control-Allow-Origin":"*"})) for u in ("https://musicbrainz.org/**","https://api.listenbrainz.org/**")]; cx.route("https://coverartarchive.org/**", lambda r: r.fulfill(path="www/icons/icon-192.png")); pg = cx.new_page(); errs = []
         pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("console", lambda m: m.type=="error" and errs.append(m.text))
         clean = lambda s: ok(not pg.evaluate(WIDE), f"{s} : rien ne déborde {pg.evaluate(WIDE) or ''}")
         shot = lambda s: (pg.wait_for_timeout(300), pg.screenshot(path=str(out/f"b-{name}-{s}.png")))
