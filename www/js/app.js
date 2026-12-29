@@ -45,8 +45,8 @@ let view = 0; // chaque écran vérifie qu'il est toujours affiché avant d'écr
 function home() {
   const me = view, sources = A.homeRows();
   if (!A.addons().length) {
-    main.innerHTML = `<div class="page">${empty("Bienvenue dans O Music", "Ajoute l'adresse d'un add-on de musique pour remplir ton accueil. Tous les add-ons compatibles Stremio fonctionnent ici.", `<div class="btns"><a class="btn" href="#/sources">Ajouter un add-on</a>${demoBtn}</div>`)}</div>`;
-    return;
+    main.innerHTML = `<div class="page">${empty("Bienvenue dans O Music", "Ajoute l'adresse d'un add-on de musique pour écouter tes titres. Tous les add-ons compatibles Stremio fonctionnent ici.", `<div class="btns"><a class="btn" href="#/sources">Ajouter un add-on</a>${demoBtn}</div>`)}${topRows()}</div>`;
+    return fillTops(me);
   }
   const h = new Date().getHours(), likes = L.likedTracks().length, rec = [...(likes ? [L.likesCard()] : []), ...L.recents().filter((m) => m.id !== "likes")].slice(0, 6), mine = L.myLists(), mix = L.mixCards(), t = P.current(), resume = t && !P.playing() && !S.loading;
   main.innerHTML = `<div class="page"><header class="hello"><img src="icons/logo.svg" alt="" width="36" height="36"><h1>${h >= 5 && h < 18 ? "Bonjour" : "Bonsoir"}</h1></header>
@@ -56,14 +56,22 @@ function home() {
     ${mix.length ? section("Pour toi", rail(mix)) : ""}
     ${mine.length ? section("Tes playlists", rail(mine.slice(0, 24)), `<a class="more" href="#/favoris">Tout voir</a>`) : ""}
     ${C.cards().length ? section("Importé de Spotify", rail(C.cards().slice(0, 24)), `<a class="more" href="#/favoris">Tout voir</a>`) : ""}
-    ${sources.map((r, i) => `<div id="r${i}">${section(r.cat.name, skeleton)}</div>`).join("") || noRows()}</div>`;
-  let failed = 0;
-  return Promise.all(sources.map(async (r, i) => {
+    ${sources.map((r, i) => `<div id="r${i}">${section(r.cat.name, skeleton)}</div>`).join("") || noRows()}${topRows()}</div>`;
+  return Promise.all([fillTops(me), ...sources.map(async (r, i) => {
     let html = "";
     try { const items = await A.catalog(r.addon, r.cat); if (me === view) feature(items); if (items.length) html = section(r.cat.name, railOf(items.slice(0, 24)), items.length > 6 || A.canPage(r.cat) ? `<a class="more" href="#/catalogue/${A.addons().indexOf(r.addon)}/${enc(r.cat.type)}/${enc(r.cat.id)}">Tout voir</a>` : ""); }
-    catch { failed++; html = section(r.cat.name, `<p class="note">« ${esc(r.addon.manifest.name)} » ne répond pas. <button class="link" data-do="reload">Réessayer</button></p>`); }
+    catch { html = section(r.cat.name, `<p class="note">« ${esc(r.addon.manifest.name)} » ne répond pas. <button class="link" data-do="reload">Réessayer</button></p>`); }
     if (me === view) { const box = $("#r" + i); if (box) box.innerHTML = html; mark(); }
+  })]);
+}
+/** Tops et playlists de la base musicale ouverte, sous les catalogues des add-ons. */
+const topRows = () => B.homeTops.map((r, i) => `<div id="t${i}">${section(r.name, skeleton)}</div>`).join("") + `<div id="t-end"></div>`;
+async function fillTops(me) {
+  const got = await Promise.all(B.homeTops.map(async (r, i) => {
+    const items = await r.load().catch(() => []); if (me !== view) return 0;
+    const box = $("#t" + i); if (box) box.innerHTML = items.length ? section(r.name, railOf(items), r.more ? `<a class="more" href="${r.more}">Tout voir</a>` : "") : ""; mark(); return items.length;
   }));
+  if (me === view) $("#t-end").innerHTML = (got[1] || got[2] ? "" : `<p class="note">Les tops de la semaine ne répondent pas pour l'instant. <button class="link" data-do="reload">Réessayer</button></p>`) + (got.some(Boolean) ? credit : "");
 }
 
 const quoted = (names) => names.map((n) => `« ${esc(n)} »`).join(", ");
@@ -254,7 +262,7 @@ function privacyPage() {
   main.innerHTML = `<div class="page narrow">${backBtn}<h1 class="title">Confidentialité</h1><div class="prose">
     <p>O Music n'a pas de serveur et ne collecte rien. Tes add-ons, tes favoris, tes playlists, ton historique et ta file d'attente restent sur cet appareil.</p>
     <h2 class="sub">Tes add-ons</h2><p>Quand tu cherches ou écoutes un titre, l'appli interroge directement les add-ons que tu as installés. Ils voient ta demande, comme n'importe quel site.</p>
-    <h2 class="sub">La recherche</h2><p>Pour afficher des titres, des artistes, des albums et des pochettes, l'appli envoie ce que tu cherches à MusicBrainz et ListenBrainz, deux bases musicales ouvertes. Les images viennent de Cover Art Archive. Aucun compte ni identifiant n'est transmis, mais ces sites voient ton adresse IP, comme n'importe quel site.</p>
+    <h2 class="sub">L'accueil et la recherche</h2><p>Pour afficher les tops, les playlists par genre, les titres, les artistes, les albums et les pochettes, l'appli interroge MusicBrainz et ListenBrainz, deux bases musicales ouvertes. Elles reçoivent ce que tu cherches. Les images viennent de Cover Art Archive. Aucun compte ni identifiant n'est transmis, mais ces sites voient ton adresse IP, comme n'importe quel site.</p>
     <h2 class="sub">Ton compte Spotify</h2><p>Si tu le connectes, tu saisis ton mot de passe chez Spotify, jamais dans O Music. L'appli lit seulement ton nom, tes playlists, tes titres likés et tes albums, pour les copier ici. Pour lire un titre importé, elle le cherche dans tes add-ons, par son nom et son artiste.</p>
     <p>« Déconnecter », dans Sources, efface aussitôt la connexion et tout ce qui venait de Spotify sur cet appareil. Tu peux aussi retirer l'accès depuis <a class="link" href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener">ton compte Spotify</a>.</p></div></div>`;
 }
