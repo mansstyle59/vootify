@@ -19,4 +19,6 @@ Un push sur `Root` met le site en ligne et publie une version. L'ancienne appli 
 
 La recherche affiche aussi les titres, artistes et albums de MusicBrainz, classés avec ListenBrainz, et les pochettes de Cover Art Archive (`www/js/catalogue.js`). Aucune clé. MusicBrainz demande une requête par seconde au plus et réserve la gratuité à l'usage non commercial. Aucun son ne vient de là : la lecture cherche le titre dans les add-ons installés.
 
+Quand MusicBrainz est saturé (réponse 503), la recherche passe par celle de ListenBrainz (`labs.api.listenbrainz.org`) : dix titres au plus, et la page signale que la liste est incomplète. Les singles d'un artiste sont lus par pages de cent, quatre au plus.
+
 L'accueil montre les tops de la semaine de ListenBrainz (un titre par artiste, gardés douze heures) et des playlists par genre, livrées dans `www/genres.json`. Pour les renouveler : `node outils/genres.mjs`. L'appli n'utilise que les adresses ouvertes sans compte ; « top-recordings-for-artist », réservée aux comptes, est remplacée par les singles de l'artiste classés par nombre d'auditeurs.
