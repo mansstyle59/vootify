@@ -130,10 +130,12 @@ async function run(step) {
   await store("readwrite", (s) => s.put(d, "spotify")).catch(() => { throw new Error("Il n'y a plus assez de place sur cet appareil."); });
   data = d; return d;
 }
+export const fromSpotify = (x) => String(x.id).startsWith("spotify:") || !!(x.ctx && String(x.ctx.id).startsWith("spotify:"));
 /** Déconnexion : la connexion et tout ce qui venait de Spotify sont effacés de l'appareil. */
 export async function logout() {
   LS.set("spotify.tokens", null); LS.set("spotify.wait", null); clearTimeout(coverTimer); data = null;
-  const out = (x) => x.type !== "import" && !(x.ctx && x.ctx.type === "import");
+  const out = (x) => !fromSpotify(x);
   for (const k of ["likes", "saved", "recents", "played"]) LS.set(k, LS.get(k, []).filter(out));
+  LS.set("lists", LS.get("lists", []).map((l) => ({ ...l, tracks: l.tracks.filter(out) })));
   await store("readwrite", (s) => s.delete("spotify"));
 }

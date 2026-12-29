@@ -22,10 +22,12 @@ export const ITEMS = [
 export const ARTISTS = [H, "Aaron Dunn"].map((name) => { const slug = name.toLowerCase().replace(/\W+/g, "-");
   return { type: "artist", slug, id: "omdemo:r:" + slug, name, tracks: TRACKS.filter((x) => x.artist === name), items: ITEMS.filter((a) => a.artist === name) }; });
 
+export const GENRES = { Calme: "se-poser", Énergie: "en-route", Évasion: "grands-espaces" };
+export const genre = (base, g) => ({ metas: ((ITEMS.find((x) => x.slug === GENRES[g]) || {}).tracks || []).map((x) => card(base, x)) });
 export const manifest = (search) => ({
   id: "omusic.demo", version: "1.0.0", name: "Musique libre (démonstration)", description: "Quelques titres sous licence libre pour découvrir O Music.",
   types: ["playlist", "album", "track", "artist"], resources: ["catalog", "meta", "stream"], idPrefixes: ["omdemo:"],
-  catalogs: [["playlist", "Playlists"], ["album", "Albums"], ["track", "Titres à découvrir"], ["artist", "Artistes"]].map(([type, name]) => ({ type, id: "demo", name, extra: search ? [{ name: "search" }] : [] })),
+  catalogs: [["playlist", "Playlists"], ["album", "Albums"], ["track", "Titres à découvrir"], ["artist", "Artistes"]].map(([type, name]) => ({ type, id: "demo", name, extra: [...(search ? [{ name: "search" }] : []), ...(type === "track" ? [{ name: "genre", options: Object.keys(GENRES) }] : [])] })),
 });
 const coverOf = (x) => (x.type ? x.slug : ITEMS.find((a) => a.type === "album" && a.tracks.includes(x)).slug);
 const poster = (base, x) => `${base}/covers/${coverOf(x)}.jpg`;

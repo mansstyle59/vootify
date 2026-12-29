@@ -15,6 +15,7 @@ http.createServer((req, res) => {
   let m;
   if (p === "/demo/manifest.json") return json(D.manifest(true));
   if ((m = /^\/demo\/catalog\/(\w+)\/demo(?:\/search=(.*))?\.json$/.exec(p))) return json(D.catalog(base, m[1], m[2]));
+  if ((m = /^\/demo\/catalog\/track\/demo\/genre=(.*)\.json$/.exec(p))) return json(D.genre(base, m[1]));
   if ((m = /^\/demo\/meta\/\w+\/(.+)\.json$/.exec(p))) return json(D.meta(base, m[1]));
   if ((m = /^\/demo\/stream\/\w+\/(.+)\.json$/.exec(p))) return json(D.stream(base, m[1]));
   if ((m = /^\/demo\/(audio|covers)\/(.+)$/.exec(p))) return file(req, res, path.join(root, "demo-addon", m[1], path.normalize(m[2])));

@@ -24,7 +24,7 @@ function parseManifest(o) {
     types: arr(o.types).map(String),
     resources: arr(o.resources).map((r) => (typeof r === "string" ? { name: r } : r && r.name ? { name: r.name, types: r.types, idPrefixes: r.idPrefixes } : null)).filter(Boolean),
     catalogs: arr(o.catalogs).filter((c) => c && c.type && c.id).map((c) => {
-      const extra = arr(c.extra).filter((e) => e && e.name).map((e) => ({ name: e.name, isRequired: !!e.isRequired }));
+      const extra = arr(c.extra).filter((e) => e && e.name).map((e) => ({ name: e.name, isRequired: !!e.isRequired, options: arr(e.options).map(String).slice(0, 80) }));
       // Ancienne écriture du protocole : extraSupported / extraRequired
       for (const n of arr(c.extraSupported)) if (!extra.some((e) => e.name === n)) extra.push({ name: n, isRequired: false });
       for (const n of arr(c.extraRequired)) { const e = extra.find((x) => x.name === n); if (e) e.isRequired = true; else extra.push({ name: n, isRequired: true }); }
@@ -75,7 +75,7 @@ function supports(a, resource, type, id) {
 export function kindOf(type) {
   const t = norm(type);
   if (/artist|singer|band/.test(t)) return "artist";
-  if (/playlist|mix|^import$/.test(t)) return "playlist";
+  if (/playlist|mix|^import$|^mine$/.test(t)) return "playlist";
   if (/track|song|title|titre|single/.test(t)) return "track";
   return "album";
 }
@@ -113,6 +113,21 @@ export async function catalog(a, c, extra = {}) {
 }
 /** Rangées de l'accueil : les catalogues qui se chargent sans rien demander. */
 export const homeRows = () => list.flatMap((a) => a.manifest.catalogs.filter((c) => !c.extra.some((e) => e.isRequired)).map((c) => ({ addon: a, cat: c })));
+/** Genres proposés par les catalogues (option « genre » du protocole). */
+export const genresOf = (c) => (c.extra.find((e) => e.name === "genre") || {}).options || [];
+export function genreList() {
+  const out = new Map();
+  list.forEach((a, ai) => a.manifest.catalogs.forEach((c) => { if (c.extra.every((e) => !e.isRequired || e.name === "genre")) for (const g of genresOf(c)) if (!out.has(norm(g))) out.set(norm(g), { name: g, ai, type: c.type, id: c.id }); }));
+  return [...out.values()].slice(0, 40);
+}
+/** Relit une fois par jour la description des add-ons : leurs nouveaux catalogues arrivent sans réinstallation. */
+export async function refresh() {
+  if (Date.now() - LS.get("addonsAt", 0) < 864e5 || !list.length) return false;
+  const got = await Promise.allSettled(list.map(async (a) => [a.url, parseManifest(await getJson(a.url + "/manifest.json"))]));
+  let changed = false;
+  for (const r of got) if (r.status === "fulfilled") { const a = list.find((x) => x.url === r.value[0]); if (a && JSON.stringify(a.manifest) !== JSON.stringify(r.value[1])) { a.manifest = r.value[1]; changed = true; } }
+  LS.set("addonsAt", Date.now()); if (changed) { save(); forget(); } return changed;
+}
 export const canPage = (c) => c.extra.some((e) => e.name === "skip");
 
 export async function search(q) {
@@ -126,10 +141,11 @@ export async function search(q) {
 }
 
 /** Playlists importées d'un compte (accounts.js) : elles n'appartiennent à aucun add-on. */
-export const local = { meta: null, found: null };
+export const local = { meta: null, found: null, mine: null };
 /** Fiche complète d'un album, d'une playlist ou d'un artiste, avec ses titres. */
 export async function meta(type, id) {
   if (type === "import") return local.meta(id);
+  if (type === "mine") return local.mine(id);
   const hits = list.filter((a) => supports(a, "meta", type, id));
   let failed = 0;
   for (const a of hits) {
@@ -207,7 +223,7 @@ export async function sources(t) {
     } catch { failed++; return []; }
   }))).flat();
   let items = await ask(t.type, t.id);
-  if (!items.length && !t.ctx) { // carte « titre » dont le lien porte un autre identifiant
+  if (!items.length && (!t.ctx || t.ctx.type === "mine")) { // carte « titre » dont le lien porte un autre identifiant
     const m = await meta(t.type, t.id).catch(() => null), v = m && m.tracks[0];
     if (v && v.id !== t.id) items = await ask(v.type, v.id);
   }
