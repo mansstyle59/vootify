@@ -1,0 +1,5 @@
+globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }; Object.defineProperty(globalThis, "navigator", { value: { onLine: true }, configurable: true });
+const f = fetch; globalThis.fetch = async (u, o = {}) => { const t = Date.now(); try { const r = await f(u, { ...o, headers: { ...(o.headers || {}), "User-Agent": "open-music-player/1.0" } }); const b = await r.clone().text(); console.log("  ", r.status, Date.now() - t + "ms", String(u).slice(0, 170), "len", b.length, b.slice(0, 130).replace(/\n/g, " ")); return r; } catch (e) { console.log("  ", e.name, Date.now() - t + "ms", String(u).slice(0, 170)); throw e; } };
+const { find } = await import("./www/js/catalogue.js");
+for (const q of ["akon", "dj snake", "akon smack that"]) { let l = []; console.log("###", q); try { await find(q, (x) => { l = x; console.log("  étape", x.filter((m) => m.kind === "track").slice(0, 6).map((m) => m.name + ":" + m.users).join(" / ")); }, () => true); } catch (e) { console.log("  erreur", e.message); } console.log("=>", l.filter((m) => m.kind === "track").slice(0, 12).map((m) => `${m.name} [${m.artist}] ${m.users}`).join(" | ")); }
+process.exit(0);
