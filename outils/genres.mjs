@@ -1,8 +1,10 @@
 // Prépare www/genres.json : une playlist par genre, d'après les étiquettes de MusicBrainz et le nombre d'auditeurs de ListenBrainz.
 // À lancer de temps en temps : node outils/genres.mjs. Services ouverts et sans clé ; une requête par seconde au plus, comme MusicBrainz le demande.
 import fs from "node:fs";
-// [identifiant, nom affiché, étiquettes, popularité minimale]
-const GENRES = [["rap-fr", "Rap français", ["french hip hop", "french rap", "rap français"], 80], ["chanson", "Chanson française", ["chanson française", "chanson", "variété française", "french pop"], 90], ["pop", "Pop", ["pop", "dance-pop"], 99], ["rnb", "R&B", ["contemporary r&b"], 97], ["hip-hop", "Hip-hop", ["hip hop"], 99], ["rock", "Rock", ["rock", "alternative rock"], 99], ["electro", "Électro", ["electronic", "edm"], 99], ["house", "House", ["house", "french house"], 95], ["afro", "Afrobeats", ["afrobeats"], 80], ["reggaeton", "Reggaeton", ["reggaeton"], 90], ["reggae", "Reggae", ["reggae"], 95], ["soul", "Soul", ["soul", "funk"], 98], ["jazz", "Jazz", ["jazz"], 95], ["metal", "Metal", ["metal", "heavy metal"], 98]];
+// Pays de l'artiste principal, quand l'étiquette seule laisse passer des titres hors sujet
+const FR = /France|Belgi|Switzerland|Qu[ée]bec|Canada|Paris|Marseille|Bruxelles|Brussels|Luxembourg/, LATIN = /Colombia|Puerto Rico|Dominican|Panama|Spain|Mexico|Argentina|Venezuela|Chile|Cuba|Medell/;
+// [identifiant, nom affiché, étiquettes, popularité minimale, pays]
+const GENRES = [["rap-fr", "Rap français", ["french hip hop", "french rap", "rap français"], 80, FR], ["chanson", "Chanson française", ["chanson française", "chanson", "variété française", "french pop"], 90, FR], ["pop", "Pop", ["pop", "dance-pop"], 99], ["rnb", "R&B", ["contemporary r&b"], 97], ["hip-hop", "Hip-hop", ["hip hop"], 99], ["rock", "Rock", ["rock", "alternative rock"], 99], ["electro", "Électro", ["electronic", "edm"], 99], ["house", "House", ["house", "french house"], 95], ["afro", "Afrobeats", ["afrobeats"], 80], ["reggaeton", "Reggaeton", ["reggaeton"], 90, LATIN], ["reggae", "Reggae", ["reggae"], 95], ["soul", "Soul", ["soul", "funk"], 98], ["jazz", "Jazz", ["jazz"], 95], ["metal", "Metal", ["metal", "heavy metal"], 98]];
 const UA = { "User-Agent": "open-music-player/1.0", Accept: "application/json" }, wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 async function get(url, opt = {}) {
   for (let n = 0; n < 5; n++) { await wait(1200 * (n + 1)); try { const r = await fetch(url, { ...opt, headers: { ...UA, ...opt.headers } }); if (r.ok) return r.json(); console.error(r.status, url.slice(0, 120)); if (r.status < 500 && r.status !== 429) return null; } catch (e) { console.error(e.message); } }
@@ -16,14 +18,14 @@ export async function ranked(query, pages) {
   for (const x of pop || []) if (all.has(x.recording_mbid)) all.get(x.recording_mbid).users = x.total_user_count || 0;
   const once = new Set(); return [...all.values()].sort((a, b) => (b.users || 0) - (a.users || 0)).filter((t) => { const k = plain(t.title) + "|" + t.who[0]; return !once.has(k) && once.add(k); });
 }
-async function genre([id, name, tags, min]) {
+async function genre([id, name, tags, min, from]) {
   // Titres étiquetés parmi les plus écoutés, puis classés par nombre d'auditeurs
   const ids = new Set(); for (const t of tags) for (const x of (await get(`https://api.listenbrainz.org/1/lb-radio/tags?tag=${encodeURIComponent(t)}&operator=OR&pop_begin=${min}&pop_end=100&count=900`)) || []) if (x.recording_mbid) ids.add(x.recording_mbid);
   const all = []; const every = [...ids];
   for (let i = 0; i < every.length; i += 900) for (const x of (await get("https://api.listenbrainz.org/1/popularity/recording", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ recording_mbids: every.slice(i, i + 900) }) })) || []) all.push(x);
-  const pick = all.sort((x, y) => (y.total_user_count || 0) - (x.total_user_count || 0)).slice(0, 160).map((x) => x.recording_mbid), users = new Map(all.map((x) => [x.recording_mbid, x.total_user_count])), info = {};
+  const pick = all.sort((x, y) => (y.total_user_count || 0) - (x.total_user_count || 0)).slice(0, from ? 400 : 160).map((x) => x.recording_mbid), users = new Map(all.map((x) => [x.recording_mbid, x.total_user_count])), info = {};
   for (let i = 0; i < pick.length; i += 40) Object.assign(info, (await get(`https://api.listenbrainz.org/1/metadata/recording/?recording_mbids=${pick.slice(i, i + 40).join(",")}&inc=artist%20release`)) || {});
-  const once = new Set(), list = pick.filter((k) => info[k] && info[k].artist).map((k) => ({ id: k, title: info[k].recording.name, artist: info[k].artist.name, who: info[k].artist.artists.map((a) => a.artist_mbid), users: users.get(k) })).filter((t) => { const k = plain(t.title) + "|" + t.who[0]; return !once.has(k) && once.add(k); }), n = new Map();
+  const once = new Set(), list = pick.filter((k) => info[k] && info[k].artist && (!from || from.test((info[k].artist.artists[0] || {}).area || ""))).map((k) => ({ id: k, title: info[k].recording.name, artist: info[k].artist.name, who: info[k].artist.artists.map((a) => a.artist_mbid), users: users.get(k) })).filter((t) => { const k = plain(t.title) + "|" + t.who[0]; return !once.has(k) && once.add(k); }), n = new Map();
   const best = list.filter((t) => { const w = t.who[0], c = n.get(w) || 0; n.set(w, c + 1); return c < 2; }).slice(0, 40);
   const tracks = best.map((t) => { const x = info[t.id], r = x.release || {}; return [t.id, t.title, t.artist, r.name || "", x.recording && x.recording.length ? Math.round(x.recording.length / 1000) : 0, r.caa_id && r.caa_release_mbid ? `${r.caa_release_mbid}/${r.caa_id}` : ""]; });
   console.error(name, ids.size, list.length, best.slice(0, 12).map((t) => `${t.artist} - ${t.title} (${t.users})`).join(" ; ")); return { id, name, tracks };
