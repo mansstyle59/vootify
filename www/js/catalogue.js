@@ -58,8 +58,15 @@ async function ranked(list) {
   return list.map((t) => ({ ...t, users: by.get(t.id) || 0 }));
 }
 const recordings = async (query, still) => ranked(((await mb(`recording?query=${enc(query)}&limit=100`, still)).recordings || []).map(fromRecording));
-/** Titres phares d'un artiste : ses singles, classés par nombre d'auditeurs. */
-const topOf = (id, still) => recordings(`arid:${id} AND primarytype:single AND status:official`, still);
+/** Titres phares d'un artiste : ses singles, classés par nombre d'auditeurs. La base les donne par cent, dans le désordre : on lit jusqu'à quatre pages, sinon des tubes manquent. */
+async function topOf(id, still, step = () => {}) {
+  const query = enc(`arid:${id} AND primarytype:single AND status:official`); let all = [];
+  for (let from = 0, count = 1; from < Math.min(count, 400); from += 100) {
+    let r; try { r = await mb(`recording?query=${query}&limit=100${from ? `&offset=${from}` : ""}`, still); } catch (e) { if (!from || replaced(e)) throw e; break; }
+    count = r.count || 0; all = [...all, ...await ranked((r.recordings || []).map(fromRecording))]; step(all);
+  }
+  return all;
+}
 
 /** Chaque mot doit se trouver dans le titre ou dans le nom de l'artiste : « lean on major lazer » marche comme « lean on ». */
 const every = (q, field) => q.split(/\s+/).filter(Boolean).slice(0, 10).map((w) => w.toLowerCase().replace(/[+\-!(){}[\]^"~*?:\\/&|]/g, "\\$&")).map((w) => `(${field}:${w} OR artist:${w})`).join(" AND ");
@@ -93,7 +100,7 @@ export async function find(q, step, still) {
     artists = artists.sort((a, b) => b.exact - a.exact || b.users - a.users).slice(0, 8).map(note); ready = true;
     const star = artists[0] && artists[0].exact ? artists[0] : null;
     show();
-    if (star) { tracks = songs(await topOf(star.id, still), 40); star.cover = (tracks.find((t) => t.cover && words(t.artist).startsWith(words(star.name))) || {}).cover || null; show(); }
+    if (star) { tracks = songs(await topOf(star.id, still, (l) => { tracks = songs(l, 40); show(); }), 40); star.cover = (tracks.find((t) => t.cover && words(t.artist).startsWith(words(star.name))) || {}).cover || null; show(); }
     tracks = songs([...tracks, ...await recordings(`${every(q, "recording")} AND status:official`, still)], 40); show();
     const g = await mb(`release-group?query=${enc((star ? `arid:${star.id}` : every(q, "releasegroup")) + " AND (primarytype:album OR primarytype:ep)")}&limit=60`, still);
     const once = new Set(); albums = (g["release-groups"] || []).map((x) => fromGroup(x)).filter((a) => { const k = words(a.name) + "|" + words(a.artist); return !once.has(k) && once.add(k); });
