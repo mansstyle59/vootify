@@ -1,6 +1,7 @@
 name: Genres
 on: { push: { branches: ["ci/genres"] } }
 permissions: { contents: write }
+concurrency: { group: genres, cancel-in-progress: true }
 jobs:
   genres:
     runs-on: ubuntu-latest

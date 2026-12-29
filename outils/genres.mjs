@@ -2,7 +2,7 @@
 // À lancer de temps en temps : node outils/genres.mjs. Services ouverts et sans clé ; une requête par seconde au plus, comme MusicBrainz le demande.
 import fs from "node:fs";
 const GENRES = [["rap-fr", "Rap français", ["french hip hop", "rap français", "french rap"]], ["chanson", "Chanson française", ["chanson française", "chanson", "french pop", "variété française"]], ["pop", "Pop", ["pop", "dance-pop"]], ["rnb", "R&B", ["contemporary r&b", "r&b"]], ["hip-hop", "Hip-hop", ["hip hop"]], ["rock", "Rock", ["rock", "alternative rock"]], ["electro", "Électro", ["electronic", "edm", "electro house"]], ["house", "House", ["house", "deep house", "french house"]], ["afro", "Afrobeats", ["afrobeats", "afrobeat"]], ["reggaeton", "Reggaeton", ["reggaeton"]], ["reggae", "Reggae", ["reggae", "dancehall"]], ["soul", "Soul", ["soul", "funk"]], ["jazz", "Jazz", ["jazz", "vocal jazz"]], ["metal", "Metal", ["metal", "heavy metal"]]];
-const UA = { "User-Agent": "OMusic/1.0 (https://github.com/mansstyle59/vootify)", Accept: "application/json" }, wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const UA = { "User-Agent": "open-music-player/1.0", Accept: "application/json" }, wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 async function get(url, opt = {}) {
   for (let n = 0; n < 5; n++) { await wait(1200 * (n + 1)); try { const r = await fetch(url, { ...opt, headers: { ...UA, ...opt.headers } }); if (r.ok) return r.json(); console.error(r.status, url.slice(0, 120)); if (r.status < 500 && r.status !== 429) return null; } catch (e) { console.error(e.message); } }
   return null;
